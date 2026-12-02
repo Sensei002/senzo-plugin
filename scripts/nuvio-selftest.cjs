@@ -106,10 +106,22 @@ async function runScraper(scraper, samples) {
   }
 
   console.log('\n---- summary ----');
-  for (const r of rows) console.log(`${r.id.padEnd(14)} ${String(r.sample).padEnd(24)} direct=${r.direct} pages=${r.pages} ${r.ms}ms`);
+  // The app's Test button abandons a scraper after a few seconds, so a slow
+  // scrape is a functional failure even when it does return streams.
+  const MAX_MS = Number(process.env.SELFTEST_MAX_MS || 3500);
+  for (const r of rows) {
+    const slow = r.ms > MAX_MS ? '  SLOW (>' + MAX_MS + 'ms)' : '';
+    console.log(`${r.id.padEnd(14)} ${String(r.sample).padEnd(24)} direct=${r.direct} pages=${r.pages} ${r.ms}ms${slow}`);
+  }
 
   const novahd = rows.filter((r) => r.id === 'novahd');
-  const hardFail = novahd.length > 0 && novahd.every((r) => r.direct === 0);
-  console.log(hardFail ? '\nverdict: NovaHD returned no direct stream (site changed or blocked)' : '\nverdict: ok');
-  process.exit(hardFail ? 1 : 0);
+  const problems = [];
+  if (novahd.length > 0 && novahd.every((r) => r.direct === 0)) {
+    problems.push('NovaHD returned no direct stream (site changed or blocked)');
+  }
+  for (const r of rows) {
+    if (r.ms > MAX_MS) problems.push(`${r.id}/${r.sample} took ${r.ms}ms - the app reports "Timed out"`);
+  }
+  console.log(problems.length ? '\nverdict: ' + problems.join('; ') : '\nverdict: ok');
+  process.exit(problems.length ? 1 : 0);
 })();

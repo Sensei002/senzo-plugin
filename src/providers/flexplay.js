@@ -94,6 +94,9 @@ export async function getStreams (type, ids, opts, cfg, ctx = {}) {
   const out = []
   const seen = new Set()
 
+  // Resolve every embed at once: a sequential loop over 8 hosts can never
+  // finish inside the registry's per-provider budget.
+  const jobs = []
   for (const p of list.slice(0, 8)) {
     const template = kind === 'tv' ? (p.tv || p.series) : (p.movie || p.film)
     if (!template || typeof template !== 'string') continue
@@ -101,19 +104,17 @@ export async function getStreams (type, ids, opts, cfg, ctx = {}) {
     try { url = fill(template, vars) } catch { continue }
     if (!/^https?:\/\//i.test(url) || seen.has(url)) continue
     seen.add(url)
+    jobs.push((async () => {
+      const meta = await resolveEmbed(url, {
+        cookies: cfg.flexplay.cookies,
+        solver: cfg.cfSolver,
+        depth: 1,
+        timeout: Math.min(4000, cfg.providerTimeout || 4000)
+      }).catch(err => { log.debug('embed failed', url, err?.message); return null })
 
-    const meta = await resolveEmbed(url, {
-      cookies: cfg.flexplay.cookies,
-      solver: cfg.cfSolver,
-      depth: 1,
-      timeout: cfg.providerTimeout
-    })
-      .catch(err => { log.debug('embed failed', url, err?.message); return null })
-
-    const found = meta?.streams || []
-    if (found.length) {
-      for (const cand of found.slice(0, 2)) {
-        out.push(makeStream({
+      const found = meta?.streams || []
+      if (found.length) {
+        return found.slice(0, 2).map(cand => makeStream({
           provider: id,
           kind: /\.m3u8/i.test(cand.url) ? 'hls' : 'mp4',
           url: cand.url,
@@ -124,16 +125,19 @@ export async function getStreams (type, ids, opts, cfg, ctx = {}) {
           bingeGroup: `senzo-flex-${String(p.id || 'x').toLowerCase()}`
         }))
       }
-    } else if (cfg.externalUrls) {
-      out.push(makeStream({
-        provider: id,
-        kind: 'external',
-        externalUrl: url,
-        name: `1Flex · ${p.name || p.id || hostLabel(url)}`,
-        title: meta?.blocked ? 'player page (Cloudflare, open in browser)' : 'player page (open in browser)'
-      }))
-    }
+      if (cfg.externalUrls) {
+        return [makeStream({
+          provider: id,
+          kind: 'external',
+          externalUrl: url,
+          name: `1Flex · ${p.name || p.id || hostLabel(url)}`,
+          title: meta?.blocked ? 'player page (Cloudflare, open in browser)' : 'player page (open in browser)'
+        })]
+      }
+      return []
+    })())
   }
+  for (const group of await Promise.all(jobs)) out.push(...group)
 
   // The native watch page is the most robust "it just works" entry.
   if (cfg.externalUrls) {

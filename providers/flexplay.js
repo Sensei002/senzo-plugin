@@ -148,26 +148,88 @@ function decodeHops(text) {
 
 function streams() { return []; }
 
+/*
+ * Same rule as the NovaHD scraper: fan the work out in parallel and answer
+ * with whatever resolved before the deadline (settings.timeoutMs, default
+ * BUDGET_MS). Sequential per-server hops are what made the app report
+ * "Timed out".
+ */
+var BUDGET_MS = 2500;
+var FETCH_MS = 1500;
+var EARLY_GOOD = 3;
+
 function getStreams(tmdbId, mediaType, season, episode) {
   var kind = String(mediaType).toLowerCase() === 'tv' ? 'tv' : 'movie';
-  var titles = {};
-  var titlePromise = detail(kind, tmdbId).then(function (m) {
-    titles.title = (m && (m.title || m.name)) || ('TMDB ' + tmdbId);
-    titles.imdb = (m && m.imdb_id) || '';
-  }, function () { titles.title = 'TMDB ' + tmdbId; });
-  function whenMeta(fn) { return titlePromise.then(fn, fn); }
-
+  var settings = globalThis.SCRAPER_SETTINGS || {};
+  var budget = Math.max(800, Number(settings.timeoutMs) || BUDGET_MS);
+  var perFetch = Number(settings.resolveTimeout) || FETCH_MS;
+  var allowPages = settings.keepPlayerPages !== false;
   var wantedSeason = Number(season) || 1;
   var wantedEpisode = Number(episode) || 1;
+  var watch = SITE + '/play?id=' + tmdbId + '&type=' + kind + '&token=' + TOKEN +
+    (kind === 'tv' ? '&season=' + wantedSeason + '&episode=' + wantedEpisode : '');
+
   var out = [];
   var seen = {};
+  var titles = { title: 'TMDB ' + tmdbId, imdb: '' };
+  var early = null;
 
-  var settings = globalThis.SCRAPER_SETTINGS || {};
-  var allowPages = settings.keepPlayerPages !== false;
-  var wanted = String(settings.serverFilter || '').toLowerCase().split(',').map(function (s) { return s.trim(); }).filter(Boolean);
+  function push(entry, url) {
+    if (!url || seen[url]) return;
+    seen[url] = 1;
+    out.push(entry);
+    if (entry.url && !entry.external && out.filter(function (x) { return x.url && !x.external; }).length >= EARLY_GOOD && early) {
+      var fire = early; early = null; fire();
+    }
+  }
 
-  return embedProviders(false).then(function (list) {
+  function directFrom(html, baseUrl, label) {
+    var inner = extractMedia(html, baseUrl);
+    decodeHops(html).forEach(function (candidate) {
+      if (/^https?:\/\/[^ ]+\.(m3u8|mp4)/i.test(candidate)) inner.push({ url: candidate });
+      else if (/^\/\//.test(candidate)) inner.push({ url: 'https:' + candidate });
+      else inner = inner.concat(extractMedia(candidate, baseUrl));
+    });
+    var direct = inner.filter(function (c) { return /\.(m3u8|mp4|mkv|webm)(\?|$)/i.test(c.url); }).slice(0, 3);
+    direct.forEach(function (c) {
+      push({
+        name: PROVIDER + ' · ' + label,
+        title: (c.quality ? c.quality.toUpperCase() + ' · ' : '') + hostLabel(c.url),
+        url: c.url,
+        quality: c.quality || qualityFrom(c.url) || 'auto',
+        headers: { 'User-Agent': UA, Referer: baseUrl },
+        provider: PROVIDER
+      }, c.url);
+    });
+    return direct.length;
+  }
+
+  function probe(url, label) {
+    return timedFetch(url, { headers: h({ Referer: watch }) }, perFetch).then(function (res) { return res.text(); }, function () { return ''; })
+      .then(function (html) {
+        if (!html) { if (allowPages) push(pageStream(url, label, 'player page', titles), url); return; }
+        if (looksBlocked(html)) { if (allowPages) push(pageStream(url, label + ' (Cloudflare)', 'open in browser', titles), url); return; }
+        if (directFrom(html, url, label)) return;
+        // one nested iframe hop, then whatever we have
+        var src = (html.match(/<iframe[^>]+src=["']([^"']+)["']/i) || [])[1];
+        if (!src) { if (allowPages) push(pageStream(url, label, 'player page', titles), url); return; }
+        var abs = /^https?:/.test(src) ? src : new URL(src, url).href;
+        return timedFetch(abs, { headers: h({ Referer: url }) }, perFetch).then(function (r) { return r.text(); }, function () { return ''; })
+          .then(function (text) {
+            if (!text || !directFrom(text, abs, label)) { if (allowPages) push(pageStream(url, label, 'player page', titles), url); }
+          });
+      })
+      .catch(function (e) { console.error('[1Flex] ' + label + ': ' + (e && e.message)); });
+  }
+
+  var meta = detail(kind, tmdbId).then(function (m) {
+    titles.title = (m && (m.title || m.name)) || titles.title;
+    titles.imdb = (m && m.imdb_id) || '';
+  }, function () {});
+
+  var job = embedProviders(false).then(function (list) {
     var usable = list.filter(function (p) { return p && (kind === 'tv' ? p.tv : p.movie); });
+    var wanted = String(settings.serverFilter || '').toLowerCase().split(',').map(function (x) { return x.trim(); }).filter(Boolean);
     if (wanted.length) {
       var pinned = usable.filter(function (p) {
         var key = String(p.id || '').toLowerCase();
@@ -175,76 +237,36 @@ function getStreams(tmdbId, mediaType, season, episode) {
       });
       if (pinned.length) usable = pinned.concat(usable.filter(function (p) { return pinned.indexOf(p) < 0; }));
     }
-
     var vars = { id: tmdbId, tmdb: tmdbId, movie: tmdbId, season: wantedSeason, episode: wantedEpisode, s: wantedSeason, e: wantedEpisode };
-    var queue = usable.slice(0, Number(settings.maxServers || 6));
-
-    return whenMeta(function () {
-      return queue.reduce(function (chain, p) {
-        return chain.then(function () {
-          var url = fill(kind === 'tv' ? p.tv : p.movie, vars);
-          if (!/^https?:\/\//i.test(url) || seen[url]) return;
-          seen[url] = 1;
-          var label = p.id ? String(p.id).replace(/_/g, ' ') : hostLabel(url);
-          return timedFetch(url, { headers: h({ Referer: SITE + '/play?id=' + tmdbId + '&type=' + kind + '&token=' + TOKEN }) }, settings.resolveTimeout || 8000)
-            .then(function (res) { return res.text(); })
-            .then(function (html) {
-              if (looksBlocked(html)) {
-                if (allowPages) out.push(pageStream(url, label + ' (Cloudflare)', 'open in browser', titles));
-                return;
-              }
-              var inner = extractMedia(html, url);
-              decodeHops(html).forEach(function (candidate) {
-                if (/^https?:\/\/[^ ]+\.(m3u8|mp4)/i.test(candidate)) inner.push({ url: candidate });
-                else if (/^\/\//.test(candidate)) inner.push({ url: 'https:' + candidate });
-                else inner = inner.concat(extractMedia(candidate, url));
-              });
-
-              // second hop: the most common iframenest in these players
-              var nested = (html.match(/<iframe[^>]+src=["']([^"']+)["']/gi) || []).slice(0, 2).map(function (tag) {
-                return (tag.match(/src=["']([^"']+)["']/i) || [])[1];
-              }).filter(Boolean).map(function (src) {
-                var abs = /^https?:/.test(src) ? src : (src.charAt(0) === '/' ? url.split('/').slice(0, 3).join('/') + src : new URL(src, url).href);
-                return timedFetch(abs, { headers: h({ Referer: url }) }, 6000).then(function (r) { return r.text(); }, function () { return ''; })
-                  .then(function (text) { return extractMedia(text, abs); }, function () { return []; });
-              });
-
-              return Promise.all(nested).then(function (extra) {
-                extra.forEach(function (list2) { inner = inner.concat(list2); });
-                var direct = inner.filter(function (c) { return /\.(m3u8|mp4|mkv|webm)(\?|$)/i.test(c.url); }).slice(0, 3);
-                if (!direct.length) {
-                  if (allowPages) out.push(pageStream(url, label, 'player page', titles));
-                  return;
-                }
-                direct.forEach(function (c) {
-                  if (seen[c.url]) return;
-                  seen[c.url] = 1;
-                  out.push({
-                    name: PROVIDER + ' · ' + label,
-                    title: (c.quality ? c.quality.toUpperCase() + ' · ' : '') + hostLabel(c.url),
-                    url: c.url,
-                    quality: c.quality || qualityFrom(c.url) || 'auto',
-                    headers: { 'User-Agent': UA, Referer: url },
-                    provider: PROVIDER
-                  });
-                });
-              });
-            })
-            .catch(function (e) { console.error('[1Flex] ' + label + ': ' + (e && e.message)); });
-        });
-      }, Promise.resolve());
+    var urls = [];
+    usable.slice(0, Number(settings.maxServers || 6)).forEach(function (p) {
+      var url = fill(kind === 'tv' ? p.tv : p.movie, vars);
+      if (!/^https?:\/\//i.test(url) || seen[url]) return;
+      var label = p.id ? String(p.id).replace(/_/g, ' ') : hostLabel(url);
+      urls.push({ url: url, label: label });
     });
-  }).then(function () {
-    return whenMeta(function () {
-    if (allowPages) {
-      var watch = SITE + '/play?id=' + tmdbId + '&type=' + kind + '&token=' + TOKEN + (kind === 'tv' ? '&season=' + wantedSeason + '&episode=' + wantedEpisode : '');
-      out.push(pageStream(watch, 'web player', 'open in browser', titles));
+    // all embed pages at once, not one after another
+    return Promise.all(urls.map(function (u) { return probe(u.url, u.label); }));
+  }, function (e) { console.error('[1Flex] embed_providers: ' + (e && e.message)); });
+
+  var stop = new Promise(function (r) {
+    early = function () { r(); };
+    setTimeout(function () { r(); }, budget);
+  });
+
+  return Promise.race([Promise.allSettled([job, meta]).then(function () { return out; }), stop]).then(function () {
+    var streams = out.slice();
+    if (allowPages && !streams.some(function (x) { return x.external; })) streams.push(pageStream(watch, 'web player', 'open in browser', titles));
+    if (!streams.length) {
+      streams.push({
+        name: PROVIDER + ' · web player', title: '1Flex watch page (browser)', url: watch,
+        quality: 'auto', headers: { 'User-Agent': UA }, provider: PROVIDER, external: true
+      });
     }
-      return out;
-    });
+    return streams;
   }).catch(function (e) {
     console.error('[1Flex] ' + (e && e.message || e));
-    return out;
+    return out.slice();
   });
 }
 
@@ -290,6 +312,14 @@ module.exports = {
   onSettings: function () {
     return [
       { type: 'header', label: '1Flex' },
+      {
+        type: 'input', key: 'timeoutMs', label: 'Time budget (ms)',
+        description: 'Hard deadline for the whole scrape. Whatever resolved by then is returned, so the app never reports "Timed out". Default 2500.'
+      },
+      {
+        type: 'input', key: 'maxServers', label: 'Max servers',
+        description: 'How many embed servers to probe in parallel (default 6).'
+      },
       {
         type: 'input', key: 'serverFilter', label: 'Preferred servers',
         description: 'Comma separated substrings of the server id (MAIN_1, PREMIUM, VIDUKI...). Leave empty for the site order.'

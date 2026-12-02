@@ -23,12 +23,16 @@ Two ways to use this repo:
    ```
    https://raw.githubusercontent.com/Sensei002/senzo-plugin/refs/heads/main/manifest.json
    ```
-3. Enable the scrapers you want. `HollyMovieHD` ships disabled until you paste a Cloudflare
-   session into its settings (tap the scraper → *Settings*).
+3. Hit **Refresh** on the Plugins page (the app caches the repository manifest), then press
+   **Test** on each source.
+4. All three sources ship **enabled**. `HollyMovieHD` still returns nothing until you paste a
+   Cloudflare session into its settings (tap the source → *Configure*): the site answers
+   plain requests with a "Just a moment" interstitial, and an empty result beats a broken
+   stream.
 
 Nothing to host: each `providers/*.js` is plain CommonJS using only the global `fetch`, and
 Nuvio runs it in-app. Add/remove sites by editing `manifest.json` + dropping a file in
-`providers/`.
+`providers/` (icons live in `assets/`; regenerate with `node scripts/make-logos.cjs`).
 
 ### Scraper settings (`globalThis.SCRAPER_SETTINGS`)
 
@@ -37,9 +41,19 @@ returned by `onSettings()`), so behaviour is tunable without editing code:
 
 | scraper | keys |
 |---|---|
-| `novahd` | `returnWatchPage` (bool) |
-| `flexplay` | `serverFilter` (`MAIN_1,VIDUKI,…` order/pin), `maxServers`, `resolveTimeout`, `keepPlayerPages` |
+| `novahd` | `timeoutMs` (hard time budget, default 2500), `maxServers`, `maxQualities`, `verify`, `returnWatchPage` |
+| `flexplay` | `timeoutMs` (default 2500), `serverFilter` (`MAIN_1,VIDUKI,…` order/pin), `maxServers`, `resolveTimeout`, `keepPlayerPages` |
 | `hollymoviehd` | `cookies`, `userAgent` (Cloudflare session), `tmdbApiKey`, `websiteFallback` |
+
+### Why there is a time budget
+
+The Plugins page calls `getStreams()` and prints **Timed out** when a scraper is still
+waiting a few seconds later. Both scrapers therefore fan every request out in parallel
+(NovaHD: `premium` + `sources` + playlist verification at the same time; 1Flex: all embed
+pages at once) and answer with whatever verified before `timeoutMs`, exiting early once a
+few good streams are in. Verification is bounded, never skipped: everything returned has
+still passed the decoy check. Measured with `npm run test:nuvio`: NovaHD 0.5-2s,
+1Flex 1.2-1.9s.
 
 ## Run the addon server (Stremio)
 

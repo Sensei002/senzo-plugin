@@ -89,7 +89,13 @@ async function apiJson (path, cfg, ttl, opts = {}) {
  */
 export async function inspectHls (url, cfg) {
   try {
-    const res = await request(url, { headers: mediaHeaders(cfg), accept: 'any', timeout: cfg.providerTimeout, retries: 0 })
+    // a 64 KB prefix already shows the variant ladder (or the repeated card)
+    const res = await request(url, {
+      headers: Object.assign({ Range: 'bytes=0-65535' }, mediaHeaders(cfg)),
+      accept: 'any',
+      timeout: Math.min(2500, cfg.providerTimeout || 2500),
+      retries: 0
+    })
     const text = String(res.body || '')
     if (!/#EXTM3U/.test(text.slice(0, 4096))) return null
 
@@ -238,10 +244,15 @@ export async function getStreams (type, ids, opts, cfg) {
   const subtitles = []
   let placeholders = 0
   if (data) {
-    for (const src of (data.sources || []).slice(0, 8)) {
-      if (!src?.url) continue
+    const checked = await Promise.all((data.sources || []).slice(0, 8).map(async (src) => {
+      if (!src?.url) return null
       const url = abs(src.url, base(cfg))
       const seen = await streamCache.wrap(`nova:check:${url}`, () => inspectHls(url, cfg), cfg.cacheTtl.streams)
+      return { src, url, seen }
+    }))
+    for (const item of checked) {
+      if (!item) continue
+      const { src, url, seen } = item
       if (!seen) continue
       if (seen.placeholder) {
         placeholders++

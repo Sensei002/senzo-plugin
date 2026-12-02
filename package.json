@@ -1,6 +1,6 @@
 {
   "name": "senzo-plugin",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Senzo Plugin - Nuvio/Senzo local scrapers + Stremio addon server for NovaHD, HollyMovieHD and 1Flex.",
   "type": "module",
   "main": "src/index.js",

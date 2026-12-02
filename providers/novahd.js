@@ -32,6 +32,16 @@ var VISITOR = (typeof crypto !== 'undefined' && crypto.randomUUID)
 var MIN_DISTINCT = 4;
 var MIN_SECONDS = 120;
 var PROVIDER = 'NovaHD';
+/*
+ * The app's Test button gives up after a few seconds, so this scraper must
+ * never wait for its slowest server: every job runs in parallel and the answer
+ * is whatever verified before the deadline (settings.timeoutMs, default
+ * BUDGET_MS), with an early exit once EARLY_GOOD streams are in.
+ */
+var BUDGET_MS = 2500;
+var EARLY_GOOD = 4;
+
+function sleep (ms) { return new Promise(function (r) { setTimeout(function () { r(); }, ms); }); }
 
 /** The header set Nova treats as "this is my own app". */
 function apiHeaders (referer, extra) {
@@ -111,7 +121,10 @@ function inspectHls (url, headers, ms) {
 }
 
 function inspectNow (url, headers, ms) {
-  return timedFetch(url, { headers: headers || { 'User-Agent': UA } }, ms || 12000)
+  // a 64 KB prefix is enough to see the variant ladder / repeated card and
+  // keeps a 900 KB premium master from eating the whole time budget
+  var hdr = Object.assign({ 'User-Agent': UA, Range: 'bytes=0-65535' }, headers || {});
+  return timedFetch(url, { headers: hdr }, ms || 2000)
     .then(function (res) { return res.text(); })
     .then(function (text) {
       text = String(text || '');
@@ -157,8 +170,8 @@ function watchPage (kind, tmdbId, season, episode) {
     : BASE + '/watch/m/' + tmdbId;
 }
 
-function getJson (url, headers) {
-  return timedFetch(url, { headers: headers }, 12000).then(function (res) {
+function getJson (url, headers, ms) {
+  return timedFetch(url, { headers: headers }, ms || 2500).then(function (res) {
     if (!res.ok) throw new Error('NovaHD HTTP ' + res.status);
     return res.json();
   });
@@ -182,7 +195,7 @@ function premium (kind, tmdbId, season, episode, referer) {
     method: 'POST',
     headers: apiHeaders(referer, { 'content-type': 'application/json' }),
     body: JSON.stringify(body)
-  }, 12000).then(function (r) { return r.json(); }, function (e) { return { servable: false, reason: String(e && e.message) }; });
+  }, 2500).then(function (r) { return r.json(); }, function (e) { return { servable: false, reason: String(e && e.message) }; });
 }
 
 function subList (list) {
@@ -213,36 +226,53 @@ function getStreams (tmdbId, mediaType, season, episode) {
   var kind = String(mediaType).toLowerCase() === 'tv' ? 'show' : 'movie';
   var referer = watchPage(kind, tmdbId, season, episode);
   var settings = globalThis.SCRAPER_SETTINGS || {};
+  var budget = Math.max(800, Number(settings.timeoutMs) || BUDGET_MS);
   var skipVerify = settings.verify === false;
 
-  return Promise.all([
-    sources(kind, tmdbId, season, episode, referer).catch(function (e) {
-      console.error('[NovaHD] /api/sources: ' + (e && e.message));
-      return null;
-    }),
-    kind === 'movie' || settings.preferPremium !== false
-      ? premium(kind, tmdbId, season, episode, referer).catch(function () { return { servable: false }; })
-      : Promise.resolve({ servable: false })
-  ]).then(function (res) {
-    var payload = res[0] || {};
-    var prem = res[1] || {};
-    var subs = subList(payload.subtitles);
-    var out = [];
-    var seen = {};
+  var out = [];
+  var used = {};
+  var subs = [];
+  var early = null;
 
-    function add (entry, url) {
-      if (!url || seen[url]) return;
-      seen[url] = 1;
-      if (subs.length && !entry.subtitles) entry.subtitles = subs;
-      out.push(entry);
-    }
+  function add (entry, url) {
+    if (!url || used[url]) return;
+    used[url] = 1;
+    if (subs.length && !entry.subtitles) entry.subtitles = subs;
+    out.push(entry);
+    if (out.length >= EARLY_GOOD && early) { var fire = early; early = null; fire(); }
+  }
 
-    /* 1) the adaptive master from /api/play/premium (best quality ladder) */
-    var chain = Promise.resolve();
-    if (prem.servable && /^https?:\/\//i.test(prem.manifestUrl || '')) {
-      chain = inspectHls(prem.manifestUrl, apiHeaders(referer)).then(function (master) {
-        if (!master || master.placeholder) {
-          console.error('[NovaHD] premium manifest is the placeholder card, skipped');
+  function pushServer (source, url, info) {
+    var lang = normalizeLang(source.language || source.name);
+    var quality = mapQuality(source.quality || (info && info.height) || source.name) || 'auto';
+    add({
+      name: PROVIDER + ' · ' + (source.provider || 'Nova') + (quality === 'auto' ? '' : ' ' + quality.toUpperCase()) + (lang && lang !== 'en' ? ' [' + lang.toUpperCase() + ']' : ''),
+      title: [quality === 'auto' ? 'HLS' : quality.toUpperCase(),
+        source.type ? String(source.type).toUpperCase() : 'HLS',
+        lang ? (lang === 'en' ? 'English' : lang.toUpperCase()) : 'Original audio',
+        info && info.segments ? info.segments + ' segs' : ''].filter(Boolean).join(' · '),
+      url: url,
+      quality: quality,
+      language: lang,
+      // tokens are visitor/IP pinned -> present UA+Referer so playback stays
+      // on the host that minted them
+      headers: { 'User-Agent': UA, Referer: BASE + '/' },
+      provider: PROVIDER
+    }, url);
+  }
+
+  /* 1) /api/play/premium: adaptive master + multi-audio/subtitle renditions */
+  function premiumJob () {
+    return premium(kind, tmdbId, season, episode, referer).then(function (prem) {
+      prem = prem || {};
+      if (!prem.servable || !/^https?:\/\//i.test(prem.manifestUrl || '')) {
+        if (prem.reason && prem.reason !== 'not_held') console.error('[NovaHD] premium: ' + prem.reason);
+        return null;
+      }
+      return inspectHls(prem.manifestUrl, apiHeaders(referer), 2000).then(function (master) {
+        if (!master) return;
+        if (master.placeholder) {
+          console.error('[NovaHD] premium manifest is the placeholder card - skipped');
           return;
         }
         var mins = prem.runtimeSec ? Math.round(prem.runtimeSec / 60) + ' min' : '';
@@ -263,50 +293,46 @@ function getStreams (tmdbId, mediaType, season, episode) {
           }, v.url);
         });
       });
-    } else if (prem.reason) {
-      console.error('[NovaHD] premium refused: ' + prem.reason);
-    }
+    }, function (e) { console.error('[NovaHD] premium: ' + (e && e.message)); });
+  }
 
-    /* 2) the per-language server list from /api/sources */
-    return chain.then(function () {
-      var list = (payload.sources || []).slice(0, Number(settings.maxServers || 8));
-      return list.reduce(function (c, source) {
-        return c.then(function () {
-          var url = absolute(source && source.url);
-          if (!url || seen[url]) return;
-          if (source.provider === 'Falcon') return;   // the known placeholder family
-          if (!skipVerify) {
-            return inspectHls(url, { 'User-Agent': UA }).then(function (seen2) {
-              if (!seen2 || seen2.placeholder || seen2.distinct < MIN_DISTINCT) {
-                console.error('[NovaHD] ' + source.provider + ' playlist verified as placeholder - skipped');
-                return;
-              }
-              pushServer(source, url, seen2);
-            });
+  /* 2) /api/sources: per-language server list, verified in parallel */
+  function sourcesJob () {
+    return sources(kind, tmdbId, season, episode, referer).then(function (payload) {
+      payload = payload || {};
+      subs = subList(payload.subtitles || []);
+      var list = [], seenUrl = {};
+      (payload.sources || []).forEach(function (source) {
+        var url = absolute(source && source.url);
+        // Falcon is the decoy family; never ask it for anything
+        if (!url || seenUrl[url] || (source && source.provider === 'Falcon')) return;
+        seenUrl[url] = 1;
+        list.push({ source: source, url: url });
+      });
+      list = list.slice(0, Number(settings.maxServers || 8));
+      return Promise.all(list.map(function (item) {
+        if (skipVerify) { pushServer(item.source, item.url, null); return null; }
+        return inspectHls(item.url, { 'User-Agent': UA }, 1800).then(function (info) {
+          if (!info) { console.error('[NovaHD] ' + item.source.provider + ': not a playlist - skipped'); return; }
+          if (info.placeholder || info.distinct < MIN_DISTINCT) {
+            console.error('[NovaHD] ' + item.source.provider + ' is the placeholder card - skipped');
+            return;
           }
-          pushServer(source, url, null);
+          pushServer(item.source, item.url, info);
         });
-      }, Promise.resolve()).then(function () { return out; });
-    });
+      }));
+    }, function (e) { console.error('[NovaHD] /api/sources: ' + (e && e.message)); });
+  }
 
-    function pushServer (source, url, info) {
-      var lang = normalizeLang(source.language || source.name);
-      var quality = mapQuality(source.quality || (info && info.height) || source.name) || 'auto';
-      add({
-        name: PROVIDER + ' · ' + (source.provider || 'Nova') + (quality === 'auto' ? '' : ' ' + quality.toUpperCase()) + (lang && lang !== 'en' ? ' [' + lang.toUpperCase() + ']' : ''),
-        title: [quality === 'auto' ? 'HLS' : quality.toUpperCase(),
-          source.type ? String(source.type).toUpperCase() : 'HLS',
-          lang ? (lang === 'en' ? 'English' : lang.toUpperCase()) : 'Original audio',
-          info && info.segments ? info.segments + ' segs' : ''].filter(Boolean).join(' · '),
-        url: url,
-        quality: quality,
-        language: lang,
-        // tokens are ip/visitor pinned -> present UA+Referer keeps playback stable
-        headers: { 'User-Agent': UA, Referer: BASE + '/' },
-        provider: PROVIDER
-      }, url);
-    }
-  }).then(function (streams) {
+  var jobs = [premiumJob(), sourcesJob()];
+  var all = Promise.allSettled(jobs).then(function () { return out; });
+  var stop = new Promise(function (r) {
+    early = function () { r(); };
+    setTimeout(function () { r(); }, budget);
+  });
+
+  return Promise.race([all, stop]).then(function () {
+    var streams = out.slice();
     if (!streams.length && settings.returnWatchPage !== false) {
       return [{
         name: PROVIDER + ' · web player',
@@ -320,8 +346,8 @@ function getStreams (tmdbId, mediaType, season, episode) {
     }
     return streams;
   }).catch(function (error) {
-    console.error('[NovaHD] ' + (error && error.message || error));
-    return [];
+    console.error('[NovaHD] ' + ((error && error.message) || error));
+    return out.slice();
   });
 }
 
@@ -356,6 +382,10 @@ module.exports = {
       {
         type: 'input', key: 'maxServers', label: 'Max servers',
         description: 'How many entries of the /api/sources server list to keep (default 8).'
+      },
+      {
+        type: 'input', key: 'timeoutMs', label: 'Time budget (ms)',
+        description: 'Hard deadline for the whole scrape. Whatever verified by then is returned, so a slow CDN never makes the app time out. Default 3500.'
       },
       {
         type: 'switch', key: 'verify', label: 'Re-verify each playlist',
