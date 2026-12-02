@@ -6,7 +6,7 @@ that lists scrapers, plus one self-contained `providers/<id>.js` file per websit
 
 | id | site | movie | tv | direct media |
 |---|---|---|---|---|
-| `novahd` | https://novahd.cc | ✅ | ✅ | ✅ HLS from their own JSON API + subtitles |
+| `novahd` | https://novahd.cc | ✅ | ✅ | ✅ real HLS (`/api/play/premium` + `/api/sources`: Swift/Heron/Rive, multi-audio + subs) |
 | `flexplay` | https://www.1flex.org | ✅ | ✅ | ⚠ mostly player pages (their players build the URL client-side) |
 | `hollymoviehd` | https://hollymoviehd.cc | ✅ | – | ⚠ needs Cloudflare cookies in scraper settings |
 
@@ -169,12 +169,26 @@ src/                          the Stremio-protocol addon server
 `novahd` is the same API-driven scraper on both sides; `src/providers/*` add catalogs, the
 proxy and Stremio stream objects, `providers/*` return the plain shape Nuvio expects.
 
-## Cloudflare / player pages
+## Known traps (already handled)
 
+* **"10 minutes of 'video unavailable'"** — NovaHD fingerprints the caller. A request that
+  does not look like its own WebView XHR gets the decoy server `Falcon`, whose playlist is
+  **100 copies of one 6s segment** — exactly 600s of an error card, which is what played for
+  you. Both the local scraper and the addon server now send the markers Nova expects
+  (`x-nova-visitor: <uuid>`, `Sec-Fetch-Site/Mode/Dest`, same-origin `Origin`/`Referer`),
+  which yields the real list (`Swift` / `Heron` / `Rive`: 400-900 **distinct** segments,
+  multiple bitrates, multi-language audio, subtitle renditions). On top of that every
+  playlist is verified with `inspectHls()` (unique segment count + summed duration) before it
+  is returned, so a decoy can never reach playback again.
+* Nova's real tokens are visitor/IP-pinned, so those streams are published with
+  `User-Agent` + `Referer`. On the addon server that also routes them through `/proxy`
+  (which keeps the minting egress IP and rewrites nested segment URIs with fresh signatures);
+  Stremio desktop/web additionally gets `behaviorHints.proxyHeaders`.
 * **HollyMovieHD** and its embed hosts answer plain requests with a "Just a moment"
-  interstitial, so direct `.m3u8` extraction needs a browser-cleared session: scraper settings
-  `cookies` + `userAgent` for the local scraper, `HOLLYMOVIEHD_COOKIES`/`HOLLYMOVIEHD_UA` or
-  `HOLLYMOVIEHD_SOLVER`/`SENZO_CF_SOLVER` (FlareSolverr) on the server.
+  interstitial, so direct `.m3u8` extraction needs a browser-cleared session: scraper
+  settings `cookies` + `userAgent` for the local scraper, or
+  `HOLLYMOVIEHD_COOKIES`/`HOLLYMOVIEHD_UA` / `HOLLYMOVIEHD_SOLVER` (FlareSolverr) on the
+  server. Without them the scraper returns nothing rather than a broken stream.
 * **1Flex**'s player hosts (vidlink.pro, viduki, vidy, vidfast, vidrock, vidzee) assemble the
   media URL client-side (vidlink signs it in wasm), so the honest default is the player/watch
   page with the right `Referer`. Anything that does resolve to `.m3u8`/`.mp4` is returned

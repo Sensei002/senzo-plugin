@@ -24,8 +24,17 @@ const SAMPLES = [
 
 const QUALITY_RANK = { '4k': 5, '2160p': 5, '1440p': 4, '1080p': 3, '720p': 2, '480p': 1, '': 0, auto: 0 };
 
+/**
+ * "direct" = a media URL: either an extension or a tokenised HLS endpoint
+ * (Nova serves `.../p/<blob>` and `workers.dev/?e=<blob>` with no extension).
+ * "page" = an HTML watch/player page the app would have to open in a browser.
+ */
 function isDirect(url) {
-  return /\.(m3u8|mp4|mkv|webm)(\?|$)/i.test(String(url || ''));
+  const u = String(url || '');
+  if (/\.(m3u8|mp4|mkv|webm|ts|mpd)(\?|$)/i.test(u)) return true;
+  if (/(\/p\/|\/m\/|\/i\/)[0-9a-f]{12,}/i.test(u)) return true;
+  if (/[?&]e=[A-Za-z0-9_-]{16,}/.test(u) && !/\/(watch|play|embed)\//i.test(u)) return true;
+  return false;
 }
 
 function settingsFor(id) {

@@ -1,218 +1,334 @@
 /**
  * senzo :: NovaHD  (https://novahd.cc)
- * Nuvio / Senzo local scraper - CommonJS, no build step, uses global fetch only.
+ * Nuvio / Senzo local scraper - CommonJS, no build step, global fetch only.
  *
- * Nova renders a SPA on top of its own JSON API, so we can ask it directly for
- * playable sources instead of scraping HTML:
- *   GET /api/sources?type=movie|show&tmdbId={id}[&season=&episode=]
- *   GET /api/sources/dub?ref={ref}&type=&tmdbId=[&season=&episode=]
- *   GET /api/movies/{tmdbId} /api/shows/{tmdbId}   (metadata + seasons)
- *   GET /api/movies|shows?page=&sort=&genre=&year=  (catalogs)
- *   GET /api/trending  /api/search?search=&page=
- * The returned url is Nova's own HLS relayer (/api/hls/index.m3u8?e=...), which
- * plays without special headers - that makes this scraper the most reliable one.
+ * WHY THE LAST UPDATE BROKE: GET /api/sources without browser-ish fetch
+ * markers answers {"provider":"Falcon"} with a PLACEHOLDER playlist: 100 copies
+ * of one 6s segment (600s of a "video unavailable" card). That is exactly the
+ * "I played it and got 10 minutes of nothing" bug.
+ *
+ * Nova fingerprints the requesting client. Sending the headers a WebView XHR
+ * sends - Sec-Fetch-Site/Mode/Dest, Origin, Referer, x-nova-visitor - flips the
+ * same endpoint to the real list (Swift/Heron/Rive, 400-800 *distinct* segment
+ * URIs, subtitles included, playable with no special headers):
+ *
+ *   GET  /api/sources?type=movie|show&tmdbId=&season=&episode=  [verified form]
+ *   GET  /api/sources/dub?ref=&type=&tmdbId=&season=&episode=   (dubbed refs)
+ *   POST /api/play/premium {type,tmdbId,...}                    (adaptive master)
+ *   GET  /api/trending /api/movies /api/shows /api/search       (catalogs)
+ *
+ * Every playlist is still passed through inspectHls() before being handed to
+ * the app, so a placeholder can never reach the player again.
  */
 'use strict';
 
-const BASE = 'https://novahd.cc';
-const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
-const VISITOR = 'senzo-' + Math.random().toString(36).slice(2, 12);
-const PROVIDER = 'NovaHD';
+var BASE = 'https://novahd.cc';
+var UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+var VISITOR = (typeof crypto !== 'undefined' && crypto.randomUUID)
+  ? crypto.randomUUID()
+  : 'senzo-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
+// real VOD => hundreds of distinct URIs / hours of duration; the card repeats
+// one short segment (the classic shape is 100 x 6s = exactly 600s)
+var MIN_DISTINCT = 4;
+var MIN_SECONDS = 120;
+var PROVIDER = 'NovaHD';
 
-function headers(extra) {
+/** The header set Nova treats as "this is my own app". */
+function apiHeaders (referer, extra) {
   return Object.assign({
     'User-Agent': UA,
     Accept: 'application/json, text/plain, */*',
+    'Accept-Language': 'en-US,en;q=0.9',
     Origin: BASE,
-    Referer: BASE + '/',
-    'X-Nova-Visitor': VISITOR
+    Referer: referer || BASE + '/',
+    'x-nova-visitor': VISITOR,
+    'Sec-Fetch-Site': 'same-origin',
+    'Sec-Fetch-Mode': 'cors',
+    'Sec-Fetch-Dest': 'empty'
   }, extra || {});
 }
 
-function withTimeout(url, options, ms) {
-  var ctrl = null;
+function timedFetch (url, options, ms) {
+  var ctrl = null, timer = null;
   try { ctrl = new AbortController(); } catch (e) { ctrl = null; }
-  var timer = null;
   if (ctrl) {
-    timer = setTimeout(function () { try { ctrl.abort(); } catch (e) {} }, ms || 9000);
-    options = Object.assign({}, options, { signal: ctrl.signal });
+    timer = setTimeout(function () { try { ctrl.abort(); } catch (e) {} }, ms || 12000);
+    options = Object.assign({}, options || {}, { signal: ctrl.signal });
   }
-  return fetch(url, options).then(function (res) {
-    if (timer) clearTimeout(timer);
-    return res;
-  }, function (err) {
-    if (timer) clearTimeout(timer);
-    throw err;
+  return fetch(url, options).then(function (r) { if (timer) clearTimeout(timer); return r; },
+    function (e) { if (timer) clearTimeout(timer); throw e; });
+}
+
+function absolute (url, from) {
+  if (!url) return '';
+  if (/^https?:\/\//i.test(url)) return url;
+  if (from && url.charAt(0) === '/') { try { return new URL(url, from).href; } catch (e) {} }
+  return BASE + (url.charAt(0) === '/' ? url : '/' + url);
+}
+
+function qualityFromHeight (h) {
+  h = Number(h) || 0;
+  return h >= 2160 ? '4k' : h >= 1440 ? '1440p' : h >= 1080 ? '1080p'
+    : h >= 720 ? '720p' : h >= 480 ? '480p' : h ? h + 'p' : '';
+}
+
+function mapQuality (v) {
+  var s = String(v || '').toUpperCase();
+  if (/2160|4K|UHD/.test(s)) return '4k';
+  if (/FHD|1080/.test(s)) return '1080p';
+  if (/HDR?$|720/.test(s)) return '720p';
+  if (/480/.test(s)) return '480p';
+  if (/360/.test(s)) return '360p';
+  var m = s.match(/(\d{3,4})P/);
+  return m ? m[1].toLowerCase() + 'p' : '';
+}
+
+function uniq (list) {
+  var seen = {}, out = [];
+  (list || []).forEach(function (v) { if (v && !seen[v]) { seen[v] = 1; out.push(v); } });
+  return out;
+}
+
+function langsOf (text, type) {
+  var out = [], re = new RegExp('TYPE=' + type + '[^\\n]*?LANGUAGE="([^"]+)"', 'g'), m;
+  while ((m = re.exec(text))) out.push(m[1]);
+  return uniq(out);
+}
+
+/**
+ * Fetch + verify a playlist. Returns null for anything that is not HLS and
+ * `placeholder:true` for the repeated-segment card.
+ */
+var inspectCache = new Map(); // url -> {at, info}, avoids re-fetching the same token
+
+function inspectHls (url, headers, ms) {
+  var hit = inspectCache.get(url);
+  if (hit && Date.now() - hit.at < 5 * 60 * 1000) return Promise.resolve(hit.info);
+  return inspectNow(url, headers, ms).then(function (info) {
+    if (info) { inspectCache.set(url, { at: Date.now(), info: info }); if (inspectCache.size > 60) inspectCache.clear(); }
+    return info;
   });
 }
 
-function getJson(path, ms) {
-  return withTimeout(BASE + path, { headers: headers() }, ms || 9000).then(function (res) {
+function inspectNow (url, headers, ms) {
+  return timedFetch(url, { headers: headers || { 'User-Agent': UA } }, ms || 12000)
+    .then(function (res) { return res.text(); })
+    .then(function (text) {
+      text = String(text || '');
+      if (!/#EXTM3U/.test(text.slice(0, 4096))) return null;
+      var lines = text.split('\n').map(function (l) { return l.trim(); });
+      var refs = lines.filter(function (l) { return l && l.charAt(0) !== '#'; });
+      var seconds = 0;
+      var seg = /#EXTINF:([\d.]+)/g, mm;
+      while ((mm = seg.exec(text))) seconds += Number(mm[1]);
+      var variants = [];
+      var height = 0;
+      for (var i = 0; i < lines.length; i++) {
+        if (!/^#EXT-X-STREAM-INF:/.test(lines[i])) continue;
+        var path = '';
+        for (var j = i + 1; j < lines.length; j++) { if (lines[j]) { path = lines[j]; break; } }
+        var h = Number((lines[i].match(/RESOLUTION=\d+x(\d{3,4})/) || [])[1] || 0);
+        var bw = Number((lines[i].match(/BANDWIDTH=(\d+)/) || [])[1] || 0);
+        if (path) { height = Math.max(height, h); variants.push({ url: absolute(path, url), height: h, bandwidth: bw }); }
+      }
+      return {
+        url: url,
+        seconds: Math.round(seconds),
+        segments: refs.length,
+        distinct: uniq(refs).length,
+        // real endpoint answers: big ladders of unique segments totalling the runtime.
+        // the card reuses one short segment, and dud tokens answer with 3-13 refs.
+        placeholder: variants.length === 0 &&
+          (uniq(refs).length < MIN_DISTINCT || seconds < MIN_SECONDS),
+        variants: variants,
+        height: height,
+        audios: langsOf(text, 'AUDIO'),
+        subs: langsOf(text, 'SUBTITLES')
+      };
+    }, function (e) {
+      console.error('[NovaHD] inspect failed: ' + (e && e.message));
+      return null;
+    });
+}
+
+function watchPage (kind, tmdbId, season, episode) {
+  return kind === 'show'
+    ? BASE + '/watch/s/' + tmdbId + '/' + (Number(season) || 1) + '/' + (Number(episode) || 1)
+    : BASE + '/watch/m/' + tmdbId;
+}
+
+function getJson (url, headers) {
+  return timedFetch(url, { headers: headers }, 12000).then(function (res) {
     if (!res.ok) throw new Error('NovaHD HTTP ' + res.status);
     return res.json();
   });
 }
 
-function absolute(url) {
-  if (!url) return '';
-  if (/^https?:\/\//i.test(url)) return url;
-  return BASE + (url.charAt(0) === '/' ? url : '/' + url);
+/** /api/sources, real list (Swift/Heron/Rive) or placeholder (Falcon). */
+function sources (kind, tmdbId, season, episode, referer) {
+  var q = 'type=' + kind + '&tmdbId=' + encodeURIComponent(tmdbId);
+  if (kind === 'show') q += '&season=' + (Number(season) || 1) + '&episode=' + (Number(episode) || 1);
+  return getJson(BASE + '/api/sources?' + q, apiHeaders(referer));
 }
 
-/** "1080p" / "4K" / "720p" out of any label the site gives us. */
-function qualityOf(source) {
-  var raw = String(source.quality || source.name || source.provider || '');
-  var m = raw.match(/(2160|1440|1080|720|480|360)\s*p?/i);
-  if (m) return (m[1] === '2160' ? '4k' : m[1].toLowerCase() + 'p');
-  if (/4k|uhd/i.test(raw)) return '4k';
-  return '';
-}
-
-function normalizeLang(value) {
-  var s = String(value || '').toLowerCase();
-  var table = [
-    [/ english|eng\b|^en$/, 'en'],
-    [/(spanish|castell| ESPA|\besp\b)/, 'es'],
-    [/(french|francais|\bfr\b)/, 'fr'],
-    [/(german|deutsch|\bde\b)/, 'de'],
-    [/(italian|\bit\b)/, 'it'],
-    [/(portug|brazil|\bpt\b)/, 'pt'],
-    [/(hindi|tamil|telugu|\bin\b)/, 'hi'],
-    [/(japanese|\bja\b|\bjp\b)/, 'ja'],
-    [/(korean|\bko\b)/, 'ko'],
-    [/(chinese|\bzh\b|\bcn\b)/, 'zh'],
-    [/(turkish|\btr\b)/, 'tr']
-  ];
-  for (var i = 0; i < table.length; i++) {
-    if (table[i][0].test(s)) return table[i][1];
+/** POST /api/play/premium -> {servable, manifestUrl, runtimeSec, tracks, codec}. */
+function premium (kind, tmdbId, season, episode, referer) {
+  var body = { type: kind, tmdbId: Number(tmdbId) };
+  if (kind === 'show') {
+    body.season = Number(season) || 1;
+    body.episode = Number(episode) || 1;
   }
-  return s ? s.slice(0, 2) : '';
+  return timedFetch(BASE + '/api/play/premium', {
+    method: 'POST',
+    headers: apiHeaders(referer, { 'content-type': 'application/json' }),
+    body: JSON.stringify(body)
+  }, 12000).then(function (r) { return r.json(); }, function (e) { return { servable: false, reason: String(e && e.message) }; });
 }
 
-function subtitles(list) {
+function subList (list) {
   var out = [];
   var seen = {};
   (list || []).forEach(function (s) {
-    var url = absolute(s.url || s.file || s.link || (typeof s === 'string' ? s : ''));
+    var url = absolute(s && (s.url || s.file || s.link));
     if (!url || seen[url]) return;
     seen[url] = 1;
-    out.push({
-      url: url,
-      lang: normalizeLang(s.code || s.language || s.name) || 'en',
-      display: s.language || s.name || 'Subtitles'
-    });
+    out.push({ url: url, lang: normalizeLang((s && (s.lang || s.language || s.label)) || '') || 'en', display: (s && (s.label || s.language || s.name)) || 'Subtitles' });
   });
   return out;
 }
 
-function toStream(source, opts) {
-  var url = absolute(source.url);
-  if (!url) return null;
-  var quality = qualityOf(source);
-  var lang = normalizeLang(source.language);
-  var player = String(source.provider || source.name || PROVIDER).replace(/\s*·.*$/, '');
-  var h = {};
-  Object.keys(source.headers || {}).forEach(function (k) {
-    if (/^(host|content-length|connection|accept-encoding)$/i.test(k)) return;
-    h[k] = source.headers[k];
-  });
-  return {
-    name: (opts.suffix ? player + ' [DUB]' : player),
-    title: [quality ? quality.toUpperCase() : 'AUTO', lang && lang !== 'en' ? lang.toUpperCase() : '', (opts.dub ? 'dub' : 'HLS'), url.indexOf('/api/hls/') >= 0 ? 'NovaHD' : 'external']
-      .filter(Boolean).join(' · '),
-    url: url,
-    quality: quality || (source.type === 'mp4' ? 'auto' : 'auto'),
-    size: quality ? quality.toUpperCase() + ' · ' + (opts.dub ? 'Dub' : player) : player,
-    headers: h,
-    provider: PROVIDER,
-    language: lang || 'en',
-    external: !!opts.external,
-    embedUrl: source.ref || ''
-  };
+function normalizeLang (v) {
+  var s = String(v || '').toLowerCase();
+  var t = [
+    [/english|^en\b|multi/, 'en'], [/hindi|^hi\b/, 'hi'], [/tamil/, 'ta'], [/telugu/, 'te'],
+    [/spanish|espa|esla|^es/, 'es'], [/french|^fr/, 'fr'], [/german|^de/, 'de'], [/italian|^it/, 'it'],
+    [/portuguese|^pt/, 'pt'], [/japanese|^ja|^jp/, 'ja'], [/korean|^ko/, 'ko'], [/chinese|^zh|^cn/, 'zh'],
+    [/turkish|^tr/, 'tr'], [/bengali|^bn/, 'bn'], [/arabic|^ar/, 'ar'], [/russian|^ru/, 'ru']
+  ];
+  for (var i = 0; i < t.length; i++) if (t[i][0].test(s)) return t[i][1];
+  return s ? s.slice(0, 2) : '';
 }
 
-/** movie|tv -> Nova's own `movie|show` vocabulary. */
-function novaType(mediaType) {
-  return String(mediaType).toLowerCase() === 'tv' ? 'show' : 'movie';
-}
+function getStreams (tmdbId, mediaType, season, episode) {
+  var kind = String(mediaType).toLowerCase() === 'tv' ? 'show' : 'movie';
+  var referer = watchPage(kind, tmdbId, season, episode);
+  var settings = globalThis.SCRAPER_SETTINGS || {};
+  var skipVerify = settings.verify === false;
 
-function sourcePath(tmdbId, mediaType, season, episode) {
-  var kind = novaType(mediaType);
-  var q = 'type=' + kind + '&tmdbId=' + encodeURIComponent(tmdbId);
-  if (kind === 'show') q += '&season=' + (Number(season) || 1) + '&episode=' + (Number(episode) || 1);
-  return '/api/sources?' + q;
-}
+  return Promise.all([
+    sources(kind, tmdbId, season, episode, referer).catch(function (e) {
+      console.error('[NovaHD] /api/sources: ' + (e && e.message));
+      return null;
+    }),
+    kind === 'movie' || settings.preferPremium !== false
+      ? premium(kind, tmdbId, season, episode, referer).catch(function () { return { servable: false }; })
+      : Promise.resolve({ servable: false })
+  ]).then(function (res) {
+    var payload = res[0] || {};
+    var prem = res[1] || {};
+    var subs = subList(payload.subtitles);
+    var out = [];
+    var seen = {};
 
-function getStreams(tmdbId, mediaType, season, episode) {
-  var kind = novaType(mediaType);
-  return getJson(sourcePath(tmdbId, kind, season, episode))
-    .then(function (payload) {
-      var subs = subtitles(payload.subtitles);
-      var sources = Array.isArray(payload.sources) ? payload.sources : [];
-      var streams = [];
-      var seen = {};
+    function add (entry, url) {
+      if (!url || seen[url]) return;
+      seen[url] = 1;
+      if (subs.length && !entry.subtitles) entry.subtitles = subs;
+      out.push(entry);
+    }
 
-      sources.forEach(function (source) {
-        if (!source || !source.url) return;
-        var item = toStream(source, {});
-        if (!item || seen[item.url]) return;
-        if (subs.length) item.subtitles = subs;
-        seen[item.url] = 1;
-        streams.push(item);
-      });
-
-      // Some Nova titles expose audio dubs through a second endpoint per source.
-      var dubs = payload.dubs || payload.dubSources || [];
-      var pending = sources.filter(function (s) { return s && s.ref; }).slice(0, 3).map(function (source) {
-        var q = 'ref=' + encodeURIComponent(source.ref) + '&type=' + kind + '&tmdbId=' + encodeURIComponent(tmdbId);
-        if (kind === 'show') q += '&season=' + (Number(season) || 1) + '&episode=' + (Number(episode) || 1);
-        return getJson('/api/sources/dub?' + q, 7000)
-          .then(function (res) { dubs = dubs.concat(res && res.sources || []); })
-          .catch(function () { /* dub is optional */ });
-      });
-
-      return Promise.all(pending).then(function () {
-        dubs.forEach(function (source) {
-          if (!source || !source.url) return;
-          var item = toStream(source, { dub: true, suffix: true });
-          if (!item || seen[item.url]) return;
-          seen[item.url] = 1;
-          streams.push(item);
-        });
-
-        var settings = globalThis.SCRAPER_SETTINGS || {};
-        if (settings.returnWatchPage !== false && !streams.length) {
-          streams.push(watchPage(tmdbId, kind, season, episode));
+    /* 1) the adaptive master from /api/play/premium (best quality ladder) */
+    var chain = Promise.resolve();
+    if (prem.servable && /^https?:\/\//i.test(prem.manifestUrl || '')) {
+      chain = inspectHls(prem.manifestUrl, apiHeaders(referer)).then(function (master) {
+        if (!master || master.placeholder) {
+          console.error('[NovaHD] premium manifest is the placeholder card, skipped');
+          return;
         }
-        return streams;
+        var mins = prem.runtimeSec ? Math.round(prem.runtimeSec / 60) + ' min' : '';
+        var list = master.variants.length ? master.variants.slice() : [{ url: master.url, height: master.height, bandwidth: 0 }];
+        list.sort(function (a, b) { return (b.height - a.height) || (b.bandwidth - a.bandwidth); });
+        list.slice(0, Number(settings.maxQualities || 3)).forEach(function (v) {
+          var quality = qualityFromHeight(v.height) || 'auto';
+          add({
+            name: PROVIDER + ' · Premium' + (quality === 'auto' ? '' : ' ' + quality.toUpperCase()),
+            title: [quality === 'auto' ? 'HLS' : quality.toUpperCase(), mins,
+              prem.codec ? String(prem.codec).toUpperCase() : '',
+              master.audios.length > 1 ? master.audios.length + ' audio' : '',
+              master.subs.length ? master.subs.length + ' subs' : ''].filter(Boolean).join(' · '),
+            url: v.url,
+            quality: quality,
+            headers: { 'User-Agent': UA, Referer: BASE + '/' },
+            provider: PROVIDER
+          }, v.url);
+        });
       });
-    })
-    .catch(function (error) {
-      console.error('[NovaHD] ' + (error && error.message || error));
-      return [];
+    } else if (prem.reason) {
+      console.error('[NovaHD] premium refused: ' + prem.reason);
+    }
+
+    /* 2) the per-language server list from /api/sources */
+    return chain.then(function () {
+      var list = (payload.sources || []).slice(0, Number(settings.maxServers || 8));
+      return list.reduce(function (c, source) {
+        return c.then(function () {
+          var url = absolute(source && source.url);
+          if (!url || seen[url]) return;
+          if (source.provider === 'Falcon') return;   // the known placeholder family
+          if (!skipVerify) {
+            return inspectHls(url, { 'User-Agent': UA }).then(function (seen2) {
+              if (!seen2 || seen2.placeholder || seen2.distinct < MIN_DISTINCT) {
+                console.error('[NovaHD] ' + source.provider + ' playlist verified as placeholder - skipped');
+                return;
+              }
+              pushServer(source, url, seen2);
+            });
+          }
+          pushServer(source, url, null);
+        });
+      }, Promise.resolve()).then(function () { return out; });
     });
+
+    function pushServer (source, url, info) {
+      var lang = normalizeLang(source.language || source.name);
+      var quality = mapQuality(source.quality || (info && info.height) || source.name) || 'auto';
+      add({
+        name: PROVIDER + ' · ' + (source.provider || 'Nova') + (quality === 'auto' ? '' : ' ' + quality.toUpperCase()) + (lang && lang !== 'en' ? ' [' + lang.toUpperCase() + ']' : ''),
+        title: [quality === 'auto' ? 'HLS' : quality.toUpperCase(),
+          source.type ? String(source.type).toUpperCase() : 'HLS',
+          lang ? (lang === 'en' ? 'English' : lang.toUpperCase()) : 'Original audio',
+          info && info.segments ? info.segments + ' segs' : ''].filter(Boolean).join(' · '),
+        url: url,
+        quality: quality,
+        language: lang,
+        // tokens are ip/visitor pinned -> present UA+Referer keeps playback stable
+        headers: { 'User-Agent': UA, Referer: BASE + '/' },
+        provider: PROVIDER
+      }, url);
+    }
+  }).then(function (streams) {
+    if (!streams.length && settings.returnWatchPage !== false) {
+      return [{
+        name: PROVIDER + ' · web player',
+        title: 'NovaHD watch page (browser)',
+        url: watchPage(kind, tmdbId, season, episode),
+        quality: 'auto',
+        headers: { 'User-Agent': UA },
+        provider: PROVIDER,
+        external: true
+      }];
+    }
+    return streams;
+  }).catch(function (error) {
+    console.error('[NovaHD] ' + (error && error.message || error));
+    return [];
+  });
 }
 
-/** The native web player - last resort, opens in the app's browser view. */
-function watchPage(tmdbId, kind, season, episode) {
-  var url = kind === 'show'
-    ? BASE + '/watch/s/' + tmdbId + '/' + (Number(season) || 1) + '/' + (Number(episode) || 1)
-    : BASE + '/watch/m/' + tmdbId;
-  return {
-    name: PROVIDER + ' · web player',
-    title: 'NovaHD watch page (browser)',
-    url: url,
-    quality: 'auto',
-    headers: { 'User-Agent': UA },
-    provider: PROVIDER,
-    external: true
-  };
-}
+/* ---- catalog helpers (Discover tabs) ---- */
 
-/* ---- catalog helpers (used by scripts/nuvio-selftest.js and Discover tab work) ---- */
-
-function catalog(kind, pathQuery) {
-  return getJson(pathQuery, 9000).then(function (payload) {
+function catalog (kind, pathQuery) {
+  return getJson(BASE + pathQuery, apiHeaders(BASE + '/')).then(function (payload) {
     return (payload.results || []).filter(function (r) { return r && r.tmdbId; }).map(function (r) {
       return {
         id: String(r.tmdbId),
@@ -229,16 +345,26 @@ function catalog(kind, pathQuery) {
 
 module.exports = {
   getStreams: getStreams,
+  inspectHls: inspectHls,
+  sources: sources,
+  premium: premium,
   catalog: catalog,
   base: BASE,
   onSettings: function () {
     return [
       { type: 'header', label: 'NovaHD' },
       {
-        type: 'switch',
-        key: 'returnWatchPage',
-        label: 'Fallback to the NovaHD web player',
-        description: 'When no direct stream is found, offer the watch page as an external link.',
+        type: 'input', key: 'maxServers', label: 'Max servers',
+        description: 'How many entries of the /api/sources server list to keep (default 8).'
+      },
+      {
+        type: 'switch', key: 'verify', label: 'Re-verify each playlist',
+        description: 'Fetch every playlist once to be sure it is not the "video unavailable" placeholder card. Turn off for faster results.',
+        defaultValue: true
+      },
+      {
+        type: 'switch', key: 'returnWatchPage', label: 'Fallback to the web player',
+        description: 'If nothing verified is found, return the NovaHD watch page instead of nothing.',
         defaultValue: true
       }
     ];

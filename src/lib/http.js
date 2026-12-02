@@ -73,7 +73,10 @@ export async function request (url, opts = {}) {
 
   const finalHeaders = { ...browserHeaders({ accept, referer, origin, cookie, ua }), ...(headers || {}) }
   if (cacheBust) finalHeaders['X-Senzo-Req'] = Date.now().toString(36) + Math.random().toString(36).slice(2, 7)
-  if (body && !finalHeaders['Content-Type'] && typeof body === 'string') {
+  // never clobber a content-type the caller already set (header names are
+  // case-insensitive: passing 'content-type' must not be overwritten) 
+  const hasCT = Object.keys(finalHeaders).some(k => k.toLowerCase() === 'content-type')
+  if (body && !hasCT && typeof body === 'string') {
     finalHeaders['Content-Type'] = 'application/x-www-form-urlencoded;charset=UTF-8'
   }
 

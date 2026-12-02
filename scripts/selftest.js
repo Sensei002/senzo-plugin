@@ -16,6 +16,16 @@ const CASES = [
 
 const fmt = n => String(n).padEnd(24)
 
+/** playlist sanity: the NovaHD decoy repeats ONE segment URI 100x (600s card) */
+function inspectPlaylist (text) {
+  const refs = String(text).split(/\r?\n/).map(l => l.trim()).filter(l => l && !l.startsWith('#'))
+  let seconds = 0
+  for (const m of String(text).matchAll(/#EXTINF:([0-9.]+)/g)) seconds += Number(m[1])
+  const variants = (String(text).match(/#EXT-X-STREAM-INF/g) || []).length
+  const distinct = new Set(refs).size
+  return { refs, distinct, seconds: Math.round(seconds), variants, real: variants > 0 || (distinct >= 8 && seconds >= 120) }
+}
+
 async function run () {
   let failures = 0
   for (const [label, path] of CASES) {
@@ -59,7 +69,13 @@ async function run () {
     if (target) {
       const r2 = await fetch(target)
       const text = await r2.text()
-      console.log(fmt('proxy playback'), r2.status, r2.headers.get('content-type'), `${text.length}b`, /#EXTM3U/.test(text) ? 'playlist ok' : '')
+      // anti-placeholder guard: NovaHD's decoy playlist repeats ONE segment URI
+ // (100 x 6s = the "video unavailable" card). Require many distinct URIs.
+
+ const pl = inspectPlaylist(text)
+ if (!/#EXTM3U/.test(text)) { failures++; console.log(' !! not a playlist') }
+ else if (!pl.real) { failures++; console.log(' !! playlist looks like the "video unavailable" decoy (repeated/short)') }
+ console.log(fmt('proxy playback'), r2.status, r2.headers.get('content-type'), `${text.length}b`, `segs=${pl.refs.length} distinct=${pl.distinct} dur=${pl.seconds}s variants=${pl.variants}`)
       // Nova/1flex serve *relative* segment URIs, so resolve them against the
       // playlist URL before fetching (that is what a player does).
       const segLine = text.split('\n').map(l => l.trim()).find(l => l && !l.startsWith('#'))

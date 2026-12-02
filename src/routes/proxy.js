@@ -114,7 +114,9 @@ const PROVIDER_HOSTS = [
   'novahd.cc', '1flex.org', 'db.1flex.org', 'hollymoviehd.cc',
   'goodstream.cc', 'flashstream.cc', 'playhydrax.com', 'viduki.net',
   'vidlink.pro', 'vidfast.pro', 'vidfast.vc', 'vidrock.to', 'vidy.st',
-  'player.vidzee.wtf', 'others-cdn.com', 'tmdb.org'
+  'player.vidzee.wtf', 'others-cdn.com', 'tmdb.org',
+  // NovaHD's real delivery CDN (API-play manifests live here)
+  'edgemaster.site', 'minicdn.online'
 ]
 
 export function isProviderHost (hostname = '') {
