@@ -1,0 +1,17 @@
+{
+  "id": "community.senzo-plugin",
+  "version": "0.1.0",
+  "name": "Senzo Plugin",
+  "description": "Direct movie & TV streams scraped from NovaHD, HollyMovieHD and 1Flex. Install in Stremio, Nuvio or Senzo.",
+  "transportInterface": "http",
+  "resources": [
+    { "name": "stream", "types": ["movie", "series"], "idPrefixes": ["tt", "tmdb", "tmdbid", "kitsu"] }
+  ],
+  "types": ["movie", "series"],
+  "idPrefixes": ["tt", "tmdb", "tmdbid", "kitsu"],
+  "catalogs": [],
+  "behaviorHints": {
+    "configurable": true,
+    "configurationRequired": false
+  }
+}

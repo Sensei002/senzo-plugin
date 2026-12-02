@@ -1,0 +1,30 @@
+{
+  "name": "senzo-plugin",
+  "version": "0.1.0",
+  "description": "Senzo Plugin - a Stremio/Nuvio/Senzo compatible streaming addon that scrapes NovaHD, HollyMovieHD and 1Flex into direct movie & series streams.",
+  "type": "module",
+  "main": "src/index.js",
+  "engines": {
+    "node": ">=18.17"
+  },
+  "scripts": {
+    "start": "node src/index.js",
+    "dev": "node --watch src/index.js",
+    "selftest": "node scripts/selftest.js",
+    "manifest": "node scripts/print-manifest.js"
+  },
+  "keywords": [
+    "stremio",
+    "stremio-addon",
+    "nuvio",
+    "senzo",
+    "scraper",
+    "hls",
+    "addon"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "cheerio": "^1.0.0",
+    "express": "^4.21.2"
+  }
+}

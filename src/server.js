@@ -1,0 +1,187 @@
+// HTTP server assembly: express + Stremio addon-protocol routes + /configure + /proxy.
+import express from 'express'
+import { buildConfig, describeConfig, env, PROVIDER_IDS, warnIfStale } from './config.js'
+import { logger, loadDotEnv, setLogLevel } from './log.js'
+import { getStreamsFor, catalogsFor, list as providerList, health, moduleFor } from './registry.js'
+import { resolveIds } from './lib/ids.js'
+import { finalize, applyProxy, publicStream, label } from './lib/streams.js'
+import { attachProxyRoutes, publicBase } from './routes/proxy.js'
+import { configurePage } from './routes/configure.js'
+import { version } from './version.js'
+
+const log = logger('http')
+
+const BASE_MANIFEST = {
+  id: 'community.senzo-plugin',
+  version,
+  name: 'Senzo Plugin',
+  description: 'Direct movie & TV streams scraped from NovaHD, HollyMovieHD and 1Flex. ' +
+    'Install in Stremio, Nuvio or Senzo: one addon, three scraper providers.',
+  transportInterface: 'http',
+  resources: ['catalog', 'stream'],
+  types: ['movie', 'series'],
+  idPrefixes: ['tt', 'tmdb', 'tmdbid', 'kitsu'],
+  behaviorHints: { configurable: true, configurationRequired: false }
+}
+
+/**
+ * Config can arrive three ways; later wins:
+ *   /manifest.json?providers=nova  (query)
+ *   /providers=nova,holly/manifest.json  (raw path segment)
+ *   /<base64 of "providers=nova,holly">/manifest.json  (what /configure emits)
+ */
+function decodeConfigSegment (segment) {
+  if (!segment) return {}
+  // plain "providers=novahd&quality=1080p" path segment
+  if (segment.includes('=')) return Object.fromEntries(new URLSearchParams(segment))
+  // url-safe base64 of that query string (what /configure emits)
+  try {
+    const b64 = segment.replace(/[-_]/g, '').padEnd(Math.ceil(segment.length / 4) * 4, '=')
+    const raw = Buffer.from(segment.replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8')
+    if (raw && /^[ -~]+$/.test(raw) && raw.includes('=')) return Object.fromEntries(new URLSearchParams(raw))
+  } catch { /* not base64 */ }
+  return {}
+}
+
+function manifestFor (cfg) {
+  const catalogs = cfg.providers.flatMap(catalogsFor)
+  return {
+    ...BASE_MANIFEST,
+    id: `community.senzo-plugin.${cfg.providers.join('.')}`,
+    name: `Senzo Plugin${cfg.providers.length !== PROVIDER_IDS.length ? ` (${cfg.providers.map(label).join(' + ')})` : ''}`,
+    resources: catalogs.length ? ['catalog', 'stream'] : ['stream'],
+    catalogs,
+    logo: `${env.novahd.base}/favicon.ico`
+  }
+}
+
+export function createApp () {
+  const app = express()
+  app.set('trust proxy', true)
+  app.disable('x-powered-by')
+
+  const RESERVED = new Set(['manifest.json', 'stream', 'catalog', 'metas', 'subtitles',
+    'configure', 'proxy', 'healthz', 'providers', 'favicon.ico'])
+  const RESOURCE_SEGMENTS = new Set(['manifest.json', 'stream', 'catalog', 'metas', 'subtitles'])
+  app.use((req, res, next) => {
+    res.setHeader('Access-Control-Allow-Origin', '*')
+    res.setHeader('Access-Control-Allow-Headers', '*')
+    res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS')
+    // A leading path segment that isn't a known route is the encoded config.
+    const segs = req.path.split('/').filter(Boolean)
+    const isConfigPath = !!segs[0] && !RESERVED.has(segs[0]) && (RESOURCE_SEGMENTS.has(segs[1]) || segs.length === 1)
+    req.senzoParams = { ...(isConfigPath ? decodeConfigSegment(segs[0]) : {}), ...req.query }
+    next()
+  })
+
+  const cfgOf = req => buildConfig(req.senzoParams)
+
+  // ------------------------------------------------------------ manifest ---
+  const sendManifest = (req, res) => {
+    res.setHeader('Content-Type', 'application/json; charset=utf-8')
+    res.setHeader('Cache-Control', 'max-age=300, public')
+    res.end(JSON.stringify(manifestFor(cfgOf(req))))
+  }
+  app.get('/manifest.json', sendManifest)
+  app.get('/:cfg/manifest.json', sendManifest)
+
+  // -------------------------------------------------------------- stream ---
+  const handleStream = async (req, res) => {
+    const cfg = cfgOf(req)
+    const type = req.params.type === 'series' ? 'series' : 'movie'
+    const rawId = String(req.params.id || '').replace(/\.json$/i, '')
+    const base = publicBase(req)
+    const started = Date.now()
+    try {
+      const ids = await resolveIds(type, rawId)
+      const { streams, subtitles, errors } = await getStreamsFor(
+        cfg.providers,
+        type,
+        ids,
+        { season: ids.season, episode: ids.episode, name: ids.name, year: ids.year },
+        cfg
+      )
+      let list = applyProxy(finalize(streams, cfg), cfg, base)
+      list = list.map(publicStream)
+      if (subtitles.length) {
+        for (const s of list.filter(x => x.url && x._meta?.kind !== 'external').slice(0, 8)) s.subtitles = subtitles
+      }
+      if (cfg.debug) list = [...list, debugStream(cfg, ids, base)]
+      log.info(`${type}/${rawId} -> ${list.length} streams in ${Date.now() - started}ms`,
+        Object.keys(errors).length ? `(errors: ${Object.entries(errors).map(([k, v]) => k + '=' + v).join(', ')})` : '')
+      res.setHeader('Content-Type', 'application/json; charset=utf-8')
+      res.setHeader('Cache-Control', 'max-age=3600, stale-while-revalidate=86400, public')
+      res.end(JSON.stringify({ streams: list, ...(Object.keys(errors).length ? { senzoErrors: errors } : {}) }))
+    } catch (err) {
+      log.error('stream handler', rawId, err?.stack || err)
+      res.status(500).json({ streams: [], error: String(err?.message || err) })
+    }
+  }
+  app.get('/stream/:type/:id.json', handleStream)
+  app.get('/:cfg/stream/:type/:id.json', handleStream)
+
+  // ------------------------------------------------------------- catalog ---
+  const handleCatalog = async (req, res) => {
+    const cfg = cfgOf(req)
+    const catalogId = String(req.params.id || '').replace(/\.json$/i, '')
+    const meta = catalogsFor().find(c => c.id === catalogId)
+    if (!meta) return res.status(404).json({ metas: [], error: `unknown catalog ${catalogId}` })
+    try {
+      const provider = moduleFor(meta.provider)
+      const metas = await provider.getCatalog(catalogId, req.senzoParams, cfg)
+      res.setHeader('Content-Type', 'application/json; charset=utf-8')
+      res.setHeader('Cache-Control', 'max-age=3600, public')
+      res.end(JSON.stringify({ metas: metas || [] }))
+    } catch (err) {
+      log.error('catalog handler', catalogId, err?.message)
+      res.status(500).json({ metas: [] })
+    }
+  }
+  app.get('/catalog/:type/:id.json', handleCatalog)
+  app.get('/:cfg/catalog/:type/:id.json', handleCatalog)
+
+  // -------------------------------------------------------------- extras ---
+  app.get('/configure', (req, res) => res.setHeader('Content-Type', 'text/html; charset=utf-8').send(configurePage(req)))
+  app.get('/configure/', (req, res) => res.redirect(302, '/configure'))
+  app.get('/', (req, res) => res.redirect('/configure'))
+  app.get('/healthz', async (req, res) => {
+    const checks = await health()
+    res.json({ ok: true, name: 'senzo-plugin', version, providers: checks, defaults: describeConfig(buildConfig({})) })
+  })
+  app.get('/providers', (_req, res) => res.json(providerList()))
+  attachProxyRoutes(app)
+
+  app.use((_req, res) => res.status(404).json({ errors: [{ code: 'not_found', message: 'senzo-plugin: try /manifest.json, /configure, /healthz, /providers' }] }))
+  return app
+}
+
+function debugStream (cfg, ids, base) {
+  return {
+    name: 'Senzo debug',
+    title: `imdb=${ids.imdb || '-'} tmdb=${ids.tmdb || '-'} ${ids.season ? `S${ids.season}E${ids.episode}` : ''} providers=${cfg.providers.join('/')} proxy=${cfg.useProxy}`,
+    externalUrl: `${base}/healthz`,
+    _meta: { provider: 'debug', kind: 'external' }
+  }
+}
+
+export function start () {
+  loadDotEnv()
+  setLogLevel(process.env.LOG_LEVEL)
+  warnIfStale(buildConfig({}))
+  const boot = logger('boot')
+  const server = createApp().listen(env.port, () => {
+    const base = env.publicUrl || `http://127.0.0.1:${env.port}`
+    boot.info(`senzo-plugin v${version} listening on ${base}`)
+    boot.info(`manifest  ${base}/manifest.json`)
+    boot.info(`configure ${base}/configure`)
+    boot.info(`providers ${env.providers.join(' > ')}`)
+  })
+  const shutdown = sig => {
+    boot.info(sig, 'shutting down')
+    server.close(() => process.exit(0))
+    setTimeout(() => process.exit(1), 4000).unref()
+  }
+  process.on('SIGINT', () => shutdown('SIGINT'))
+  process.on('SIGTERM', () => shutdown('SIGTERM'))
+  return server
+}
