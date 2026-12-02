@@ -1,0 +1,304 @@
+/**
+ * senzo :: 1Flex  (https://www.1flex.org)
+ * Nuvio / Senzo local scraper - CommonJS, global fetch only, no build step.
+ *
+ * Flow (verified against the live app):
+ *   GET https://db.1flex.org/movie/{tmdbId}        -> TMDB-shaped metadata (+imdb_id)
+ *   GET https://db.1flex.org/tv/{tmdbId}/season/{n}-> episode rows
+ *   GET https://api.viduki.net/embed_providers?site=1flex
+ *       -> { providers: [ { id, movie, tv } ] } iframe templates (vidy/viduki/vidfast/
+ *          vidlink/vidrock/player.vidzee) which is exactly the server list the site shows.
+ *   Watch page: {base}/play?id={tmdbId}&type=movie|tv&token=1flex[&server=MAIN_1]
+ *
+ * Most of those player hosts assemble the media URL client-side (vidlink.pro even
+ * signs it through a wasm blob), so we scrape what is already reachable inside the
+ * embed document and otherwise return the embed / watch page with correct Referer.
+ */
+'use strict';
+
+var SITE = 'https://www.1flex.org';
+var META = 'https://db.1flex.org';
+var EMBED_API = 'https://api.viduki.net';
+var TOKEN = '1flex';
+var UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+var PROVIDER = '1Flex';
+
+var cache = { providers: null, at: 0 };
+
+function h(extra) {
+  return Object.assign({
+    'User-Agent': UA,
+    Accept: 'application/json, text/plain, */*',
+    Origin: SITE,
+    Referer: SITE + '/'
+  }, extra || {});
+}
+
+function timedFetch(url, options, ms) {
+  var ctrl = null, timer = null;
+  try { ctrl = new AbortController(); } catch (e) { ctrl = null; }
+  if (ctrl) {
+    timer = setTimeout(function () { try { ctrl.abort(); } catch (e) {} }, ms || 9000);
+    options = Object.assign({}, options || {}, { signal: ctrl.signal });
+  }
+  return fetch(url, options).then(function (r) { if (timer) clearTimeout(timer); return r; },
+    function (e) { if (timer) clearTimeout(timer); throw e; });
+}
+
+/** TMDB detail through 1Flex's own metadata host (free, keyless). */
+function detail(kind, tmdbId) {
+  var path = kind === 'tv' ? '/tv/' + tmdbId : '/movie/' + tmdbId;
+  return timedFetch(META + path, { headers: h() }, 8000).then(function (res) {
+    if (!res.ok) throw new Error('db.1flex HTTP ' + res.status);
+    return res.json();
+  });
+}
+
+function embedProviders(force) {
+  if (!force && cache.providers && Date.now() - cache.at < 10 * 60 * 1000) return Promise.resolve(cache.providers);
+  return timedFetch(EMBED_API + '/embed_providers?site=' + TOKEN, { headers: h() }, 8000)
+    .then(function (res) { return res.ok ? res.json() : {}; })
+    .then(function (data) {
+      var list = (data && Array.isArray(data.providers)) ? data.providers : [];
+      if (list.length) { cache.providers = list; cache.at = Date.now(); }
+      return list.length ? list : (cache.providers || []);
+    })
+    .catch(function (e) {
+      console.error('[1Flex] embed_providers: ' + (e && e.message));
+      return cache.providers || [];
+    });
+}
+
+/** {id} / {tmdb} / {season} / {episode} templates -> concrete iframe url. */
+function fill(template, vars) {
+  return String(template).replace(/\{(\w+)\}/g, function (match, key) {
+    var v = vars[key];
+    return v === undefined || v === null ? match : encodeURIComponent(String(v));
+  });
+}
+
+function hostLabel(url) {
+  try { return decodeURIComponent(url).replace(/^https?:\/\//, '').split('/')[0].replace(/^www\./, ''); }
+  catch (e) { return url; }
+}
+
+/** A really long-lived CORS blockade would show up as a challenge document. */
+function looksBlocked(text) {
+  return /Just a moment|Attention Required|cf-chl|Enable JavaScript and cookies to continue/i.test(String(text || '').slice(0, 4000));
+}
+
+/**
+ * Pull playable URLs out of a player document.
+ * Covers: "file":"...m3u8", sources:[{file:...}], src="...mp4", swf/object params,
+ * and base64 `?indicator=/MTIzLm1zdWo...`-style payloads used by viduki/vidy clones.
+ */
+function extractMedia(text, baseUrl) {
+  var out = [];
+  var seen = {};
+  function push(url, quality) {
+    if (!url) return;
+    url = String(url).replace(/\\u002F/gi, '/').replace(/\\\//g, '/').trim();
+    if (/^\/\//.test(url)) url = 'https:' + url;
+    if (!/^https?:\/\//i.test(url)) {
+      if (!url || url.charAt(0) !== '/') return;
+      try { url = new URL(url, baseUrl).href; } catch (e) { return; }
+    }
+    if (!/\.(m3u8|mp4|mkv|webm|ts)(\?|$)/i.test(url) || seen[url]) return;
+    seen[url] = 1;
+    out.push({ url: url, quality: quality || '' });
+  }
+
+  var m;
+  // json-ish: {"file":"https://...m3u8","label":"1080p"}
+  var re1 = /["']?(?:file|url|src|sources?|link|video|playbackUrl)["']?\s*[:=]\s*["']([^"']+\.(?:m3u8|mp4|mkv|webm)(?:\?[^"']*)?)["'](?:\s*,\s*["']?(?:label|title|quality|resolution)["']?\s*[:=]\s*["']([^"']+)["'])?/gi;
+  while ((m = re1.exec(text))) push(m[1], qualityFrom(m[2] || m[1]));
+
+  // bare urls in scripts / data attributes
+  var re2 = /((?:https?:)?\/\/[^"'\s<>\\]+?\.(?:m3u8|mp4|mkv|webm)(?:\?[^"'\s<>\\]*)?)/gi;
+  while ((m = re2.exec(text))) push(m[1].indexOf('//') === 0 ? 'https:' + m[1] : m[1]);
+
+  // <source src="/hls/x.m3u8">
+  var re3 = /<source[^>]+src=["']([^"']+)["']/gi;
+  while ((m = re3.exec(text))) push(m[1]);
+  return out;
+}
+
+function qualityFrom(text) {
+  var m = String(text || '').match(/(2160|1440|1080|720|480|360)\s*p?/i);
+  if (m) return (m[1] === '2160' ? '4k' : m[1].toLowerCase() + 'p');
+  return /4k|uhd/i.test(String(text || '')) ? '4k' : '';
+}
+
+/** base64 payloads some of these hosts park in a data attribute / script string. */
+function decodeHops(text) {
+  var found = [];
+  var re = /["'(]([A-Za-z0-9+/=%_.-]{20,}={0,2})["')]/g;
+  var m, n = 0;
+  while ((m = re.exec(text)) && n < 120) {
+    n++;
+    var raw = m[1];
+    if (!/[A-Za-z0-9+/]{20,}/.test(raw)) continue;
+    var decoded = '';
+    try { decoded = atob(raw.replace(/[-_]/g, '/')); } catch (e) { continue; }
+    if (/\.(m3u8|mp4)/i.test(decoded)) found.push(decoded);
+    else if (/^https?:\/\//i.test(decoded)) found.push(decoded);
+  }
+  return found;
+}
+
+function streams() { return []; }
+
+function getStreams(tmdbId, mediaType, season, episode) {
+  var kind = String(mediaType).toLowerCase() === 'tv' ? 'tv' : 'movie';
+  var titles = {};
+  var titlePromise = detail(kind, tmdbId).then(function (m) {
+    titles.title = (m && (m.title || m.name)) || ('TMDB ' + tmdbId);
+    titles.imdb = (m && m.imdb_id) || '';
+  }, function () { titles.title = 'TMDB ' + tmdbId; });
+  function whenMeta(fn) { return titlePromise.then(fn, fn); }
+
+  var wantedSeason = Number(season) || 1;
+  var wantedEpisode = Number(episode) || 1;
+  var out = [];
+  var seen = {};
+
+  var settings = globalThis.SCRAPER_SETTINGS || {};
+  var allowPages = settings.keepPlayerPages !== false;
+  var wanted = String(settings.serverFilter || '').toLowerCase().split(',').map(function (s) { return s.trim(); }).filter(Boolean);
+
+  return embedProviders(false).then(function (list) {
+    var usable = list.filter(function (p) { return p && (kind === 'tv' ? p.tv : p.movie); });
+    if (wanted.length) {
+      var pinned = usable.filter(function (p) {
+        var key = String(p.id || '').toLowerCase();
+        return wanted.some(function (w) { return key.indexOf(w) >= 0; });
+      });
+      if (pinned.length) usable = pinned.concat(usable.filter(function (p) { return pinned.indexOf(p) < 0; }));
+    }
+
+    var vars = { id: tmdbId, tmdb: tmdbId, movie: tmdbId, season: wantedSeason, episode: wantedEpisode, s: wantedSeason, e: wantedEpisode };
+    var queue = usable.slice(0, Number(settings.maxServers || 6));
+
+    return whenMeta(function () {
+      return queue.reduce(function (chain, p) {
+        return chain.then(function () {
+          var url = fill(kind === 'tv' ? p.tv : p.movie, vars);
+          if (!/^https?:\/\//i.test(url) || seen[url]) return;
+          seen[url] = 1;
+          var label = p.id ? String(p.id).replace(/_/g, ' ') : hostLabel(url);
+          return timedFetch(url, { headers: h({ Referer: SITE + '/play?id=' + tmdbId + '&type=' + kind + '&token=' + TOKEN }) }, settings.resolveTimeout || 8000)
+            .then(function (res) { return res.text(); })
+            .then(function (html) {
+              if (looksBlocked(html)) {
+                if (allowPages) out.push(pageStream(url, label + ' (Cloudflare)', 'open in browser', titles));
+                return;
+              }
+              var inner = extractMedia(html, url);
+              decodeHops(html).forEach(function (candidate) {
+                if (/^https?:\/\/[^ ]+\.(m3u8|mp4)/i.test(candidate)) inner.push({ url: candidate });
+                else if (/^\/\//.test(candidate)) inner.push({ url: 'https:' + candidate });
+                else inner = inner.concat(extractMedia(candidate, url));
+              });
+
+              // second hop: the most common iframenest in these players
+              var nested = (html.match(/<iframe[^>]+src=["']([^"']+)["']/gi) || []).slice(0, 2).map(function (tag) {
+                return (tag.match(/src=["']([^"']+)["']/i) || [])[1];
+              }).filter(Boolean).map(function (src) {
+                var abs = /^https?:/.test(src) ? src : (src.charAt(0) === '/' ? url.split('/').slice(0, 3).join('/') + src : new URL(src, url).href);
+                return timedFetch(abs, { headers: h({ Referer: url }) }, 6000).then(function (r) { return r.text(); }, function () { return ''; })
+                  .then(function (text) { return extractMedia(text, abs); }, function () { return []; });
+              });
+
+              return Promise.all(nested).then(function (extra) {
+                extra.forEach(function (list2) { inner = inner.concat(list2); });
+                var direct = inner.filter(function (c) { return /\.(m3u8|mp4|mkv|webm)(\?|$)/i.test(c.url); }).slice(0, 3);
+                if (!direct.length) {
+                  if (allowPages) out.push(pageStream(url, label, 'player page', titles));
+                  return;
+                }
+                direct.forEach(function (c) {
+                  if (seen[c.url]) return;
+                  seen[c.url] = 1;
+                  out.push({
+                    name: PROVIDER + ' · ' + label,
+                    title: (c.quality ? c.quality.toUpperCase() + ' · ' : '') + hostLabel(c.url),
+                    url: c.url,
+                    quality: c.quality || qualityFrom(c.url) || 'auto',
+                    headers: { 'User-Agent': UA, Referer: url },
+                    provider: PROVIDER
+                  });
+                });
+              });
+            })
+            .catch(function (e) { console.error('[1Flex] ' + label + ': ' + (e && e.message)); });
+        });
+      }, Promise.resolve());
+    });
+  }).then(function () {
+    return whenMeta(function () {
+    if (allowPages) {
+      var watch = SITE + '/play?id=' + tmdbId + '&type=' + kind + '&token=' + TOKEN + (kind === 'tv' ? '&season=' + wantedSeason + '&episode=' + wantedEpisode : '');
+      out.push(pageStream(watch, 'web player', 'open in browser', titles));
+    }
+      return out;
+    });
+  }).catch(function (e) {
+    console.error('[1Flex] ' + (e && e.message || e));
+    return out;
+  });
+}
+
+function pageStream(url, label, note, titles) {
+  return {
+    name: PROVIDER + ' · ' + label,
+    title: (titles && titles.title ? titles.title + (titles.imdb ? ' [' + titles.imdb + ']' : '') : PROVIDER) + ' · ' + note,
+    url: url,
+    quality: 'auto',
+    headers: { 'User-Agent': UA, Referer: SITE + '/' },
+    provider: PROVIDER,
+    external: true
+  };
+}
+
+/** Discover/listing helper for hosts that let scrapers supply catalogs. */
+function discover(kind, page) {
+  var path = kind === 'tv' ? '/api/tv?page=' : '/api/movie?page=';
+  return timedFetch(SITE + path + (Number(page) || 1), { headers: h() }, 9000)
+    .then(function (res) { return res.ok ? res.json() : {}; })
+    .then(function (data) {
+      var rows = data && (data.results || data.items || data.data) || [];
+      return rows.map(function (r) {
+        var id = r.tmdb_id || r.tmdbId || r.id;
+        return {
+          id: String(id),
+          tmdbId: Number(id),
+          name: r.title || r.name,
+          type: kind === 'tv' ? 'tv' : 'movie',
+          year: String(r.release_date || r.first_air_date || '').slice(0, 4),
+          poster: r.poster_path ? 'https://image.tmdb.org/t/p/w500' + r.poster_path : ''
+        };
+      });
+    })
+    .catch(function () { return []; });
+}
+
+module.exports = {
+  getStreams: getStreams,
+  detail: detail,
+  embedProviders: embedProviders,
+  discover: discover,
+  onSettings: function () {
+    return [
+      { type: 'header', label: '1Flex' },
+      {
+        type: 'input', key: 'serverFilter', label: 'Preferred servers',
+        description: 'Comma separated substrings of the server id (MAIN_1, PREMIUM, VIDUKI...). Leave empty for the site order.'
+      },
+      {
+        type: 'switch', key: 'keepPlayerPages', label: 'Keep player/watch pages as entries',
+        description: '1Flex hosts mostly build the media URL client-side. When disabled only verified .m3u8/.mp4 are returned.',
+        defaultValue: true
+      }
+    ];
+  }
+};
