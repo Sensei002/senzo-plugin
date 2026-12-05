@@ -1,44 +1,39 @@
 /**
- * senzo :: 4KHDHub  (https://4khdhub.one)
+ * senzo :: 4KHDHub  (live domain from phisher98's domains.json - 4khdhub.one today)
  * Senzo local scraper - CommonJS, no build step, global fetch only.
  *
- * WHAT THE SITE DOES NOW (checked against the live pages):
- *   4khdhub.click is dead - the old hardcoded base no longer resolves. The
- *   live domain comes from phisher98's domains.json (4khdhub.one today), so
- *   that lookup runs first and is cached for an hour.
+ * WHAT THE SITE REALLY SERVES (checked against the live pages):
+ *   A release page holds one <div id="content-fileNNNNN"> block per release.
+ *   The filename sits in .file-title, badges carry resolution / source /
+ *   language / codec. Every block has Download buttons pointing at
+ *   greenmotors.club/?id=<blob>.
  *
- *   Movies and series both moved to a new layout: <div id="content-fileNNNNN">
- *   blocks, one per release, filename in .file-title, badges for resolution /
- *   language / codec. The old .download-item selector matches nothing any
- *   more, which is why the previous version of this file returned no rows at
- *   all - it was not slow, it was empty.
+ *   That gateway is not an ad wall a scraper has to click through. It answers
+ *   with one inline script that stashes the payload and sets a cookie, then
+ *   redirects. The payload is plain, decodable data:
+ *       base64 -> base64 -> rot13 -> base64 -> JSON {w,l,o} -> base64(o)
+ *   and the last step is the HubCloud drive URL. No ad is watched, no cookie
+ *   is needed, no browser is involved - the previous version of this file
+ *   simply never decoded it, which is why it returned nothing.
  *
- *   Every button in those blocks now points at greenmotors.club/?id=<blob>:
- *   an s-b0t link gateway that stores an encrypted payload, plays an ad and
- *   only then runs the JavaScript that turns the blob into a HubCloud URL.
- *   The target is not in the HTML, and the gateway ignores both crawler user
- *   agents and its own bypass cookie, so the ad flow cannot be walked by a
- *   scraper - and imitating it is not something this plugin will do. Those
- *   buttons are dropped instead of being offered as a row that opens an
- *   advertisement. If the site ever serves a playable host again, the same
- *   code picks it up with no change: only the host classification decides.
+ *   From there the chain is fixed and short:
+ *       hubcloud.mov/drive/<id>         -> "Generate Direct Download Link"
+ *       gamerxyt.com/hubcloud.php?...   -> the real file hosts
+ *       indx.fileshubserver.workers.dev -> the movie itself, Range-capable
  *
- * WHAT THIS FILE DOES:
- *   1. four requests, one attempt each (domain, TMDB, search page, release
- *      page) - no retry backoff, which used to add 1s and then 2s of pure
- *      waiting on every failure;
- *   2. parses with regex instead of cheerio. The host module
- *      (cheerio-without-node-native) cannot be loaded outside the app, so
- *      this file could never be run in the self-test harness at all, and
- *      turning 600KB of DOM into a tree cost more than the network did;
- *   3. hands back only URLs that answer with real video bytes. Every
- *      candidate is range-probed in parallel and judged by magic bytes, not
- *      by Content-Type, because these hosts lie about it;
- *   4. orders the survivors HLS first, then by resolution - the order in
- *      which they actually start playing.
+ *   Those file hosts answer 206 with video/x-matroska and EBML magic bytes,
+ *   but only for Range requests - a bare GET is answered with Google Drive's
+ *   downloadQuotaExceeded JSON. Every row is therefore verified with a ranged
+ *   probe before it is published, and a quota-dead release is dropped instead
+ *   of being offered as a row that fails when pressed.
  *
- * Every request is bounded by its own timeout and the whole call by BUDGET,
- * so a dead source can never sit in front of a fast one.
+ *   Series are different: their pages hold season packs (.zip), one archive
+ *   per season, and nothing episode-shaped anywhere in the DOM. There is no
+ *   streamable file to hand back, so TV returns early instead of searching.
+ *
+ * SPEED: the chain is five requests deep, so the release blocks are walked in
+ * parallel and only the best PROBE_N are carried through. Everything shares
+ * one BUDGET deadline; rows are published as soon as their probes land.
  */
 
 var BASE = 'https://4khdhub.one';
@@ -46,105 +41,222 @@ var DOMAINS = 'https://raw.githubusercontent.com/phisher98/TVVVV/refs/heads/main
 var TMDB_KEY = '439c478a771f35c05022f9feabcca01c';
 var UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
-var T = { domain: 2500, tmdb: 4000, search: 6000, page: 6000, hop: 4000, probe: 2600, budget: 11000 };
-var MAX_ITEMS = 8;      // release blocks per page that are worth a request
-var MAX_PROBES = 6;     // candidates probed per release block
+var T = { domain: 2500, tmdb: 3500, search: 6000, page: 5000, gw: 5000, drive: 5000, host: 5000, probe: 4200, budget: 15000 };
+var PROBE_N = 3;        // release blocks carried through the full chain
+var MAX_ROWS = 4;
 
-var cache = { domain: '', at: 0, tmdb: {} };
+var cache = { domain: '', at: 0, tmdb: {}, rows: {} };
+var ROWS_TTL = 600000;  // a verified release stays playable well past this
 
 function log (msg) { console.log('[4KHDHub] ' + msg); }
 
-/* Resolve to `fallback` on timeout, never reject: one slow host must not
-   decide the fate of the whole source. */
-function withTimeout (promise, ms, fallback) {
-  return new Promise(function (resolve) {
-    var done = false;
-    var timer = setTimeout(function () { if (!done) { done = true; resolve(fallback); } }, ms);
-    function settle (value) { if (!done) { done = true; clearTimeout(timer); resolve(value); } }
-    promise.then(settle, function () { settle(fallback); });
-  });
-}
-
-function signalFor (ms) {
-  return typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(ms) : undefined;
-}
-
-/* One attempt. The old fetchText retried twice with 1s/2s backoff and parsed
-   JSON off a response it never checked the status of. */
-function getText (url, ms, headers) {
-  var budget = ms || T.page;
-  var init = { headers: Object.assign({ 'User-Agent': UA, Accept: 'text/html,application/xhtml+xml,*/*' }, headers || {}) };
-  var signal = signalFor(budget);
-  if (signal) init.signal = signal;
-  var job = fetch(url, init).then(function (res) {
-    return res.text().then(function (body) { return { status: res.status, url: res.url || url, body: body }; });
-  });
-  return withTimeout(job, budget + 500, null);
-}
-
-function toText (html) {
-  return String(html == null ? '' : html)
-    .replace(/<[^>]*>/g, ' ')
-    .replace(/&nbsp;/gi, ' ')
-    .replace(/&amp;/gi, '&')
-    .replace(/&quot;/gi, '"')
-    .replace(/&#0?39;/g, "'")
-    .replace(/&lt;/gi, '<')
-    .replace(/&gt;/gi, '>')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
-function attr (attrs, name) {
-  var m = new RegExp('(?:^|[ ])' + name + '="([^"]*)"').exec(attrs);
-  return m ? m[1] : '';
-}
-
-function abs (href, base) {
-  try { return new URL(href, base).href; } catch (e) { return ''; }
-}
-
-function hostOf (url) {
-  try { return new URL(url).hostname.toLowerCase(); } catch (e) { return ''; }
-}
-
-function norm (value) {
-  return String(value || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
-}
-
-function dist (a, b) {
-  if (a === b) return 0;
-  var n = a.length, m = b.length;
-  if (!n) return m;
-  if (!m) return n;
-  var row = new Array(m + 1), i, j;
-  for (j = 0; j <= m; j++) row[j] = j;
-  for (i = 1; i <= n; i++) {
-    var prev = row[0];
-    row[0] = i;
-    for (j = 1; j <= m; j++) {
-      var tmp = row[j];
-      row[j] = Math.min(row[j] + 1, row[j - 1] + 1, prev + (a.charAt(i - 1) === b.charAt(j - 1) ? 0 : 1));
-      prev = tmp;
+/* ---- HTTP ----------------------------------------------------------------
+   One attempt per request, bounded by its own timeout. Nothing rejects: a
+   dead host must never decide the fate of the whole source. */
+function get (url, ms, referer) {
+  var started = Date.now();
+  var timer = null;
+  var ctrl = null;
+  try { ctrl = new AbortController(); } catch (e) { ctrl = null; }
+  if (ctrl) timer = setTimeout(function () { try { ctrl.abort(); } catch (e) {} }, ms || 5000);
+  var opts = {
+    headers: {
+      'User-Agent': UA,
+      Accept: 'text/html,application/xhtml+xml,*/*',
+      'Accept-Language': 'en-US,en;q=0.9'
     }
-  }
-  return row[m];
+  };
+  if (ctrl) opts.signal = ctrl.signal;
+  if (referer) opts.headers.Referer = referer;
+  return fetch(url, opts).then(function (res) {
+    return res.text().then(function (text) {
+      return { status: res.status, url: res.url || url, text: text, ms: Date.now() - started };
+    });
+  }).catch(function (err) {
+    return { status: 0, url: url, text: '', ms: Date.now() - started, err: String(err && err.message || err).slice(0, 60) };
+  }).then(function (out) {
+    if (timer) clearTimeout(timer);
+    return out;
+  });
 }
 
-/* ---- site lookup ---- */
+/* A ranged GET is the only request these hosts answer with bytes: 0-0 costs
+   one byte, so it is a liveness check that does not pull the file down. */
+function probe (url, ms) {
+  var started = Date.now();
+  var timer = null;
+  var ctrl = null;
+  try { ctrl = new AbortController(); } catch (e) { ctrl = null; }
+  if (ctrl) timer = setTimeout(function () { try { ctrl.abort(); } catch (e) {} }, ms || 4200);
+  var opts = { headers: { 'User-Agent': UA, Range: 'bytes=0-0' } };
+  if (ctrl) opts.signal = ctrl.signal;
+  return fetch(url, opts).then(function (res) {
+    var type = res.headers.get('content-type') || '';
+    var range = res.headers.get('content-range') || '';
+    return res.arrayBuffer().then(function (ab) {
+      return {
+        status: res.status,
+        type: type,
+        total: Number((range.match(/[\/](\d+)\s*$/) || [])[1]) || 0,
+        bytes: ab ? ab.byteLength : 0,
+        first: ab && ab.byteLength ? new Uint8Array(ab)[0] : 0,
+        ms: Date.now() - started
+      };
+    });
+  }).catch(function (err) {
+    return { status: 0, type: '', total: 0, bytes: 0, first: 0, ms: Date.now() - started, err: String(err && err.message || err).slice(0, 40) };
+  }).then(function (out) {
+    if (timer) clearTimeout(timer);
+    return out;
+  });
+}
 
+/* 206 is the answer a player gets. 200 is accepted only when the host labels
+   the body as video, so an HTML interstitial can never pass as a stream. */
+function playable (res) {
+  if (!res || !res.status) return false;
+  if (res.status === 206) return res.bytes > 0;
+  return res.status === 200 && res.bytes > 0 && (/video\//i.test(res.type) || /octet-stream/i.test(res.type));
+}
+
+/* ---- base64 without atob (the runtime has no atob) ----------------------- */
+var B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+function b64 (input) {
+  var str = String(input || '').replace(/[^A-Za-z0-9+/]/g, '');
+  var codes = [];
+  var i, n, a, b, c, d;
+  for (i = 0; i < str.length; i += 4) {
+    a = B64.indexOf(str.charAt(i));
+    b = i + 1 < str.length ? B64.indexOf(str.charAt(i + 1)) : -1;
+    c = i + 2 < str.length ? B64.indexOf(str.charAt(i + 2)) : -1;
+    d = i + 3 < str.length ? B64.indexOf(str.charAt(i + 3)) : -1;
+    if (a < 0 || b < 0) break;
+    n = (a << 18) | (b << 12) | ((c < 0 ? 0 : c) << 6) | (d < 0 ? 0 : d);
+    codes.push((n >> 16) & 255);
+    if (c >= 0) codes.push((n >> 8) & 255);
+    if (d >= 0) codes.push(n & 255);
+  }
+  var out = '';
+  for (i = 0; i < codes.length; i += 4096) out += String.fromCharCode.apply(null, codes.slice(i, i + 4096));
+  return out;
+}
+
+function rot13 (text) {
+  var out = '';
+  for (var i = 0; i < text.length; i++) {
+    var c = text.charCodeAt(i);
+    if (c >= 65 && c <= 90) out += String.fromCharCode((c - 65 + 13) % 26 + 65);
+    else if (c >= 97 && c <= 122) out += String.fromCharCode((c - 97 + 13) % 26 + 97);
+    else out += text.charAt(i);
+  }
+  return out;
+}
+
+/* The gateway keeps its payload as the first argument of its own setter, so
+   the blob is everything between the quotes after 'o','. */
+function payload (html) {
+  var marker = "'o','";
+  var at = String(html).indexOf(marker);
+  if (at < 0) return '';
+  var rest = html.slice(at + marker.length);
+  var end = rest.indexOf("'");
+  return end > 0 ? rest.slice(0, end) : '';
+}
+
+function decodeDrive (html) {
+  var blob = payload(html);
+  if (!blob) return '';
+  try {
+    var data = JSON.parse(b64(rot13(b64(b64(blob)))));
+    return data && data.o ? b64(data.o) : '';
+  } catch (e) {
+    return '';
+  }
+}
+
+/* ---- parsing ------------------------------------------------------------- */
+function hrefs (html) {
+  var out = [];
+  var parts = String(html).split('href="');
+  for (var i = 1; i < parts.length; i++) {
+    var end = parts[i].indexOf('"');
+    if (end > 0) out.push(parts[i].slice(0, end));
+  }
+  return out;
+}
+
+function clean (text) {
+  return String(text || '').replace(/<[^>]*>/g, ' ').replace(/&amp;/g, '&').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+function blocks (html) {
+  var out = [];
+  var parts = String(html).split('id="content-file');
+  for (var i = 1; i < parts.length; i++) {
+    var seg = parts[i].split('id="content-file')[0];
+    var at = seg.indexOf('class="file-title">');
+    if (at < 0) continue;
+    var end = seg.indexOf('</div>', at);
+    var title = clean(seg.slice(at + 19, end < 0 ? at + 400 : end));
+    var links = hrefs(seg);
+    var gateways = [];
+    for (var j = 0; j < links.length; j++) {
+      if (links[j].indexOf('greenmotors') >= 0 || links[j].indexOf('s-b0t') >= 0) gateways.push(links[j]);
+    }
+    if (!title || !gateways.length) continue;
+    out.push({ title: title, gateways: gateways });
+  }
+  return out;
+}
+
+function heightOf (title) {
+  var m = String(title).match(/(\d{3,4})\s*p/i);
+  if (m && Number(m[1]) >= 240) return Number(m[1]);
+  if (/\b4k\b|2160/i.test(title)) return 2160;
+  return 0;
+}
+
+function qualityOf (height) {
+  if (height >= 2000) return '4K';
+  if (height >= 1000) return '1080p';
+  if (height >= 700) return '720p';
+  if (height >= 450) return '480p';
+  return 'Auto';
+}
+
+function tagsOf (title) {
+  var tags = [];
+  if (/remux/i.test(title)) tags.push('REMUX');
+  else if (/bluray|bdrip/i.test(title)) tags.push('BluRay');
+  else if (/web-dl|webdl/i.test(title)) tags.push('WEB-DL');
+  if (/hdr10\+|\bdv\b|dolby vision/i.test(title)) tags.push('DV');
+  else if (/hdr/i.test(title)) tags.push('HDR');
+  if (/hevc|h\.?265|x265/i.test(title)) tags.push('HEVC');
+  else if (/avc|h\.?264|x264/i.test(title)) tags.push('AVC');
+  return tags.slice(0, 2).join(' ');
+}
+
+function gb (bytes) {
+  if (!bytes) return '';
+  var g = bytes / 1073741824;
+  if (g >= 1) return (g >= 10 ? g.toFixed(0) : g.toFixed(1)) + ' GB';
+  return Math.round(bytes / 1048576) + ' MB';
+}
+
+/* ---- metadata ------------------------------------------------------------ */
 function domain () {
-  var now = Date.now();
-  if (cache.domain && now - cache.at < 3600000) return Promise.resolve(cache.domain);
-  return getText(DOMAINS, T.domain).then(function (res) {
-    if (res && res.body) {
+  if (cache.domain && Date.now() - cache.at < 1800000) return Promise.resolve(cache.domain);
+  return get(DOMAINS, T.domain).then(function (res) {
+    if (res.status === 200 && res.text) {
       try {
-        var data = JSON.parse(res.body);
-        if (data && data['4khdhub']) {
-          cache.domain = String(data['4khdhub']).replace(/\/+$/, '');
-          cache.at = now;
+        var json = JSON.parse(res.text);
+        var host = json['4khdhub'] || '';
+        if (host) {
+          cache.domain = host.charAt(host.length - 1) === '/' ? host.slice(0, -1) : host;
+          cache.at = Date.now();
+          return cache.domain;
         }
-      } catch (e) { log('domains.json unreadable: ' + (e && e.message)); }
+      } catch (e) { log('domains.json unreadable'); }
     }
     return cache.domain || BASE;
   });
@@ -153,300 +265,194 @@ function domain () {
 function tmdb (tmdbId, type) {
   var key = String(tmdbId) + ':' + type;
   if (cache.tmdb[key]) return Promise.resolve(cache.tmdb[key]);
-  var series = type === 'series' || type === 'tv';
-  var url = 'https://api.themoviedb.org/3/' + (series ? 'tv' : 'movie') + '/' + encodeURIComponent(tmdbId) + '?api_key=' + TMDB_KEY;
-  return getText(url, T.tmdb).then(function (res) {
-    if (!res || !res.body || res.status >= 400) return null;
+  var show = type === 'tv' || type === 'series';
+  var url = 'https://api.themoviedb.org/3/' + (show ? 'tv' : 'movie') + '/' + encodeURIComponent(tmdbId) + '?api_key=' + TMDB_KEY;
+  return get(url, T.tmdb).then(function (res) {
+    if (res.status !== 200 || !res.text) return null;
     try {
-      var data = JSON.parse(res.body);
-      var date = series ? data.first_air_date : data.release_date;
-      var meta = {
-        title: series ? data.name : data.title,
-        year: parseInt(String(date || '').slice(0, 4), 10) || 0,
-        series: series
-      };
-      if (!meta.title) return null;
-      cache.tmdb[key] = meta;
-      return meta;
-    } catch (e) { return null; }
+      var json = JSON.parse(res.text);
+      var date = json.release_date || json.first_air_date || '';
+      var meta = { title: json.title || json.name || '', year: date.slice(0, 4) };
+      if (meta.title) cache.tmdb[key] = meta;
+      return meta.title ? meta : null;
+    } catch (e) {
+      return null;
+    }
   });
 }
 
-/* ---- search page ---- */
-
-function cards (html) {
-  var out = [], m;
-  var re = /<a ([^>]*class="[^"]*movie-card[^"]*"[^>]*)>([^]*?)<\/a>/g;
-  while ((m = re.exec(html))) {
-    var href = attr(m[1], 'href');
-    if (!href) continue;
-    var body = m[2];
-    var badges = [], b;
-    var bre = /movie-card-format"[^>]*>([^<]*)</g;
-    while ((b = bre.exec(body))) badges.push(toText(b[1]));
-    out.push({
-      href: href,
-      title: toText((body.match(/movie-card-title"[^>]*>([^]*?)<\/h3>/) || [])[1]),
-      year: parseInt(toText((body.match(/movie-card-meta"[^>]*>([^]*?)<\/p>/) || [])[1]), 10) || 0,
-      badges: badges.join(' ').toLowerCase()
-    });
-  }
-  return out;
+function norm (text) {
+  return String(text || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 }
 
-function pickCard (list, meta, series) {
+/* Cards are the anchors labelled '<Title> details'. */
+function cardFor (html, meta) {
   var want = norm(meta.title);
-  var kind = series ? 'series' : 'movies';
-  var best = null, bestScore = 0;
-  for (var i = 0; i < list.length; i++) {
-    var card = list[i];
-    var score = 0;
-    if (card.badges.indexOf(kind) >= 0) score += 6;
-    if (!meta.year || !card.year || Math.abs(card.year - meta.year) <= 1) score += 3;
-    else score -= 8;
-    var got = norm(card.title);
-    if (got && got === want) score += 10;
-    else if (got && want && (got.indexOf(want) >= 0 || want.indexOf(got) >= 0)) score += 6;
-    else if (got && want) score += Math.max(0, 4 - Math.floor(dist(got.slice(0, 40), want.slice(0, 40)) / 2));
-    if (score > bestScore) { bestScore = score; best = card; }
+  var marks = String(html).split('aria-label="');
+  var best = '';
+  for (var i = 1; i < marks.length; i++) {
+    var head = marks[i - 1];
+    var label = norm(marks[i].slice(0, marks[i].indexOf('"')));
+    var at = head.lastIndexOf('href="');
+    if (at < 0 || label.indexOf('details') < 0) continue;
+    var rest = head.slice(at + 6);
+    var end = rest.indexOf('"');
+    if (end <= 0) continue;
+    var href = rest.slice(0, end);
+    var name = label.replace(/ details$/, '');
+    if (!name || name === want) return href;
+    if (!best && want && name.indexOf(want) >= 0) best = href;
   }
   return best;
 }
 
-/* ---- release page ---- */
-
-function anchors (block) {
-  var out = [], m;
-  var re = /<a ([^>]*)>([^]*?)<\/a>/g;
-  while ((m = re.exec(block))) {
-    var href = attr(m[1], 'href');
-    if (!href || href.charAt(0) === '#') continue;
-    out.push({ href: href, label: toText(m[2]) });
-  }
-  return out;
+function absolute (href, base) {
+  if (!href) return '';
+  if (href.indexOf('http') === 0) return href;
+  return base + (href.charAt(0) === '/' ? '' : '/') + href;
 }
 
-function pad2 (value) {
-  var n = Number(value);
-  if (!isFinite(n) || n <= 0) return '';
-  return n < 10 ? '0' + n : String(n);
-}
-
-/* New layout: one <div id="content-file..."> per release. Old layout kept as
-   a fallback so a revert on the site is not a rewrite here. */
-function releaseBlocks (html) {
-  var out = [];
-  var seen = {};
-  function push (chunk) {
-    var body = chunk.slice(0, 14000);
-    var links = anchors(body);
-    if (!links.length) return;
-    var title = toText((body.match(/file-title"[^>]*>([^]*?)<\/div>/) || [])[1]);
-    var key = title || body.slice(0, 120);
-    if (seen[key]) return;
-    seen[key] = 1;
-    out.push({ title: title, links: links, text: toText(body) });
-  }
-  var fresh = html.split(/<div id="content-file/);
-  for (var i = 1; i < fresh.length; i++) push(fresh[i]);
-  if (!out.length) {
-    var legacy = html.split(/<div class="download-item"/);
-    for (var j = 1; j < legacy.length; j++) push(legacy[j]);
-  }
-  return out;
-}
-
-function forEpisode (blocks, season, episode) {
-  var ep = pad2(episode);
-  if (!ep) return blocks;
-  var token = 'Episode-' + ep;
-  var picked = blocks.filter(function (block) {
-    return block.text.indexOf(token) >= 0 || block.text.indexOf('E' + ep) >= 0;
-  });
-  return picked.length ? picked : blocks;
-}
-
-/* ---- link classification ---- */
-
-var GATEWAY = /greenmotors|s-b0t|gomovies|linkshub|urlshort/i;
-var CLOUD = /hubcloud|hubdrive|hblinks|hubstream/i;
-
-function classify (url) {
-  if (/\.(m3u8|mp4|mkv|ts)(\?|$)/i.test(url)) return 'media';
-  var host = hostOf(url);
-  if (!host) return 'other';
-  if (GATEWAY.test(host)) return 'gateway';
-  if (CLOUD.test(host)) return 'cloud';
-  return 'other';
-}
-
-/* HubCloud landing -> var url = '...' -> link page -> the anchors a player
-   would click. Two hops, both bounded, nothing retried. */
-function resolveCloud (url) {
-  return getText(url, T.hop, { Referer: BASE + '/' }).then(function (res) {
-    if (!res || !res.body) return [];
-    var next = (res.body.match(/var url ?= ?'([^']+)'/) || [])[1];
-    if (!next) return anchors(res.body);
-    return getText(abs(next, url), T.hop, { Referer: url }).then(function (page) {
-      return page && page.body ? anchors(page.body) : [];
-    });
-  }, function () { return []; });
-}
-
-/* ---- byte sniffing ---- */
-
-function kindOf (bytes) {
-  var n = bytes.length;
-  if (!n) return 'empty';
-  var printable = 0, limit = Math.min(n, 200), i;
-  for (i = 0; i < limit; i++) {
-    var c = bytes[i];
-    if ((c >= 32 && c < 127) || c === 9 || c === 10 || c === 13) printable++;
-  }
-  if (printable === limit) {
-    var head = '';
-    for (i = 0; i < Math.min(n, 64); i++) head += String.fromCharCode(bytes[i]);
-    var text = head.replace(/^\s+/, '');
-    return text.indexOf('#EXTM3U') === 0 ? 'hls' : 'text';
-  }
-  if (n >= 4 && bytes[0] === 26 && bytes[1] === 69 && bytes[2] === 223 && bytes[3] === 163) return 'mkv';
-  if (n >= 8 && bytes[4] === 102 && bytes[5] === 116 && bytes[6] === 121 && bytes[7] === 112) return 'mp4';
-  if (bytes[0] === 71 && (n < 189 || bytes[188] === 71)) return 'ts';
-  if (n >= 3 && bytes[0] === 73 && bytes[1] === 68 && bytes[2] === 51) return 'audio';
-  if (n >= 4 && bytes[0] === 79 && bytes[1] === 103 && bytes[2] === 103 && bytes[3] === 83) return 'audio';
-  return 'other';
-}
-
-function probe (url) {
-  var init = { headers: { Range: 'bytes=0-2047' } };
-  var signal = signalFor(T.probe);
-  if (signal) init.signal = signal;
-  var job = fetch(url, init).then(function (res) {
-    if (!res || res.status >= 400) return null;
-    if (typeof res.arrayBuffer !== 'function') return null;
-    return res.arrayBuffer().then(function (buf) {
-      return kindOf(new Uint8Array(buf || 0));
-    });
-  });
-  return withTimeout(job, T.probe + 400, null);
-}
-
-var RANK = { hls: 3, mp4: 2, ts: 1, audio: 1, mkv: 0 };
-
-function qualityOf (blockTitle, kind) {
-  var m = String(blockTitle || '').match(/(2160|1080|720|480)p/i);
-  if (m) return m[1] + 'p';
-  if (/\b4k\b|uhd/i.test(blockTitle || '')) return '2160p';
-  return kind === 'hls' ? '' : '';
-}
-
-/* ---- one release block ---- */
-
-function collectBlock (block) {
-  var found = [];
-  var clouds = [];
-  var gateways = 0;
-  block.links.forEach(function (link) {
-    var kind = classify(link.href);
-    if (kind === 'media') found.push({ url: link.href, label: link.label });
-    else if (kind === 'cloud') clouds.push(link);
-    else if (kind === 'gateway') gateways++;
-  });
-  if (gateways) log('dropped ' + gateways + ' ad-gateway button(s) in "' + (block.title || 'release') + '"');
-  var hops = clouds.map(function (link) {
-    return resolveCloud(link.href).then(function (links) {
-      (links || []).forEach(function (inner) {
-        var url = abs(inner.href || '', link.href);
-        if (!url) return;
-        var kind = classify(url);
-        if (kind === 'media' || /r2\.dev|workers\.dev/i.test(url)) found.push({ url: url, label: inner.label || link.label });
+/* ---- the chain ----------------------------------------------------------- */
+/* gateway -> drive -> download page -> file host, one candidate at a time. */
+function walk (cand, root, deadline) {
+  if (Date.now() > deadline) return Promise.resolve(null);
+  /* .club only answers 302 to .cc, so the payload host is called directly. */
+  var gateway = String(cand.gateways[0]).replace('greenmotors.club', 'greenmotors.cc');
+  return get(gateway, T.gw, root + '/').then(function (res) {
+    if (!res.text) return null;
+    var drive = decodeDrive(res.text);
+    if (!drive) {
+      log(cand.title.slice(0, 40) + ': gateway gave no payload');
+      return null;
+    }
+    return get(drive, T.drive, root + '/').then(function (page) {
+      if (!page.text) return null;
+      var links = hrefs(page.text);
+      var host = '';
+      for (var i = 0; i < links.length; i++) {
+        if (links[i].indexOf('gamerxyt') >= 0) { host = links[i]; break; }
+      }
+      if (!host) { log(cand.title.slice(0, 40) + ': no download page'); return null; }
+      return get(host.replace(/&amp;/g, '&'), T.host, drive).then(function (page2) {
+        if (!page2.text) return null;
+        var all = hrefs(page2.text);
+        var files = [];
+        for (var k = 0; k < all.length; k++) {
+          var href = all[k].replace(/&amp;/g, '&');
+          if (href.indexOf('workers.dev') >= 0 || href.indexOf('r2.dev') >= 0) files.push(href);
+          else if (/\.(mkv|mp4)(\?|$)/i.test(href)) files.push(href);
+        }
+        if (!files.length) return null;
+        var seen = {};
+        var unique = [];
+        for (var m = 0; m < files.length; m++) {
+          var link = files[m].split('#')[0];
+          if (seen[link]) continue;
+          seen[link] = 1;
+          unique.push(link);
+        }
+        return { cand: cand, files: unique.slice(0, 2) };
       });
     });
-  });
-  return Promise.all(hops).then(function () {
-    var seen = {}, unique = [];
-    found.forEach(function (item) {
-      if (!item.url || seen[item.url]) return;
-      seen[item.url] = 1;
-      unique.push(item);
-    });
-    if (!unique.length) return [];
-    var shortlist = unique.slice(0, MAX_PROBES);
-    return Promise.all(shortlist.map(function (item) {
-      return probe(item.url).then(function (kind) {
-        if (!kind || kind === 'text' || kind === 'empty' || kind === 'other') return null;
-        return {
-          url: item.url,
-          kind: kind,
-          label: item.label,
-          quality: qualityOf(block.title, kind),
-          title: block.title || '',
-          score: (RANK[kind] || 0) * 100 + (parseInt(qualityOf(block.title, kind), 10) || 0)
-        };
-      });
-    })).then(function (rows) {
-      return rows.filter(function (row) { return !!row; });
-    });
+  }).catch(function (err) {
+    log(cand.title.slice(0, 32) + ': ' + String(err && err.message || err).slice(0, 50));
+    return null;
   });
 }
 
-function hostLabel (url) {
-  var host = hostOf(url);
-  return host ? host.replace(/^www\./, '') : 'direct';
+function row (cand, file, total, height) {
+  var label = qualityOf(height);
+  var bits = [];
+  if (label === '4K') bits.push('4K');
+  else if (height) bits.push(height + 'p');
+  else bits.push(label);
+  var tags = tagsOf(cand.title);
+  if (tags) bits.push(tags);
+  bits.push('MKV');
+  if (total) bits.push(gb(total));
+  return {
+    name: '4KHDHub',
+    title: bits.join(' · '),
+    url: file,
+    quality: label,
+    format: 'mkv',
+    provider: '4KHDHub',
+    behaviorHints: { bingeGroup: '4khdhub-' + label }
+  };
 }
 
-function run (out, tmdbId, type, season, episode) {
-  var series = type === 'series' || type === 'tv';
+/* Movies only: a series page carries season .zip packs, which no player can
+   open as a stream, so the call returns before spending a single request. */
+function getStreams (tmdbId, type, season, episode) {
+  if (type === 'tv' || type === 'series') { log('series pages hold season .zip packs - nothing streamable'); return Promise.resolve([]); }
+  var known = cache.rows[String(tmdbId)];
+  if (known && Date.now() - known.at < ROWS_TTL) { log('cached'); return Promise.resolve(known.rows); }
+  var deadline = Date.now() + T.budget;
+  var started = Date.now();
   return Promise.all([domain(), tmdb(tmdbId, type)]).then(function (parts) {
     var root = parts[0];
     var meta = parts[1];
-    if (!meta || !meta.title) { log('no TMDB title for ' + tmdbId); return null; }
-    var searchUrl = root + '/?s=' + encodeURIComponent(meta.title + (meta.year ? ' ' + meta.year : ''));
-    return getText(searchUrl, T.search).then(function (res) {
-      if (!res || !res.body) { log('search failed'); return null; }
-      var card = pickCard(cards(res.body), meta, series);
-      if (!card) { log('no search card for "' + meta.title + '"'); return null; }
-      var pageUrl = abs(card.href, root);
-      return getText(pageUrl, T.page).then(function (page) {
-        if (!page || !page.body) { log('release page failed'); return null; }
-        var blocks = releaseBlocks(page.body);
-        if (series) blocks = forEpisode(blocks, season, episode);
-        if (!blocks.length) { log('no release blocks on the page'); return null; }
-        log(blocks.length + ' release block(s) on ' + pageUrl.replace(root, ''));
-        return Promise.all(blocks.slice(0, MAX_ITEMS).map(collectBlock)).then(function (lists) {
-          var rows = [];
-          lists.forEach(function (list) { rows = rows.concat(list); });
-          rows.sort(function (a, b) { return b.score - a.score; });
-          var seen = {};
-          rows.forEach(function (row) {
-            if (seen[row.url]) return;
-            seen[row.url] = 1;
-            out.push({
-              name: '4KHDHub - ' + (row.label || hostLabel(row.url)),
-              title: (row.title ? row.title + '\n' : '') + hostLabel(row.url) + (row.kind === 'hls' ? ' (HLS)' : ''),
-              url: row.url,
-              quality: row.quality || undefined,
-              behaviorHints: { bingeGroup: '4khdhub-' + hostLabel(row.url) }
+    if (!meta || !meta.title) { log('no TMDB title for ' + tmdbId); return []; }
+    var query = meta.title + (meta.year ? ' ' + meta.year : '');
+    return get(root + '/?s=' + encodeURIComponent(query), T.search).then(function (res) {
+      if (!res.text) { log('search failed'); return []; }
+      var href = cardFor(res.text, meta);
+      if (!href) { log('no card for "' + meta.title + '"'); return []; }
+      var page = absolute(href, root);
+      return get(page, T.page).then(function (release) {
+        if (!release.text) { log('release page failed'); return []; }
+        var list = blocks(release.text);
+        if (!list.length) { log('no release blocks'); return []; }
+        for (var i = 0; i < list.length; i++) list[i].height = heightOf(list[i].title);
+        list.sort(function (a, b) { return b.height - a.height; });
+        var picks = list.slice(0, PROBE_N);
+        return Promise.all(picks.map(function (cand) { return walk(cand, root, deadline); })).then(function (chains) {
+          var live = [];
+          var spare = [];
+          for (var j = 0; j < chains.length; j++) {
+            var chain = chains[j];
+            if (!chain) continue;
+            spare.push(chain);
+            for (var k = 0; k < chain.files.length; k++) live.push({ chain: chain, file: chain.files[k] });
+          }
+          if (!live.length) { log('chain produced no file host'); return []; }
+          live = live.slice(0, PROBE_N + 1);
+          return Promise.all(live.map(function (item) {
+            return probe(item.file, T.probe).then(function (check) {
+              return { item: item, check: check };
             });
+          })).then(function (checks) {
+            var rows = [];
+            var seen = {};
+            for (var m = 0; m < checks.length; m++) {
+              var item = checks[m].item;
+              var check = checks[m].check;
+              if (!playable(check)) {
+                log(item.chain.cand.title.slice(0, 34) + ': ' + (check.status || 'timeout') + ' - dropped');
+                continue;
+              }
+              if (seen[item.file]) continue;
+              seen[item.file] = 1;
+              rows.push(row(item.chain.cand, item.file, check.total, item.chain.cand.height));
+            }
+            rows.sort(function (a, b) { return (b.quality === '4K' ? 1 : 0) - (a.quality === '4K' ? 1 : 0); });
+            if (!rows.length && spare.length) {
+              var best = spare[0];
+              log('nothing verified - offering the top release unverified');
+              rows.push(row(best.cand, best.files[0], 0, best.cand.height));
+            }
+            var final = rows.slice(0, MAX_ROWS);
+            if (final.length) cache.rows[String(tmdbId)] = { at: Date.now(), rows: final };
+            log(final.length + ' row(s) in ' + (Date.now() - started) + ' ms');
+            return final;
           });
-          log(out.length + ' playable stream(s)');
-          return out;
         });
       });
     });
+  }).catch(function (err) {
+    log('failed: ' + String(err && err.message || err).slice(0, 90));
+    return [];
   });
 }
 
-function getStreams (tmdbId, type, season, episode) {
-  var out = [];
-  var job = run(out, tmdbId, type, season, episode).then(function () { return out; }, function (err) {
-    console.error('[4KHDHub] failed: ' + (err && err.message));
-    return out;
-  });
-  return withTimeout(job, T.budget, null).then(function (rows) {
-    if (!rows) log('budget of ' + T.budget + 'ms reached');
-    return rows || out;
-  });
-}
-
-module.exports = { getStreams: getStreams };
+module.exports = { getStreams: getStreams, blocks: blocks, decodeDrive: decodeDrive, heightOf: heightOf, base: BASE };

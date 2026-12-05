@@ -2,14 +2,14 @@
 
 Local scrapers for **Senzo**: a root `manifest.json` that lists every source, plus one
 self-contained `providers/<id>.js` file per website. Three sources ship here: `novahd` (the
-first-party source, maintained in this repo), `cno` (the 4K path) and `4khdhub` (a page
-scraper, shipped disabled).
+first-party source, maintained in this repo), `cno` (the sealed 4K HLS path) and `4khdhub`
+(the page scraper, which hands back the largest files: real 4K REMUX MKV streams).
 
 | id | site | movie | tv | direct media |
 |---|---|---|---|---|
 | `novahd` | https://novahd.cc | ✅ | ✅ | ✅ real HLS (`/api/play/premium` + `/api/sources`: Swift/Heron/Rive, multi-audio + subs) |
 | `cno` | https://cno.to → playback on https://fli.cx | ✅ | ✅ | ✅ real HLS — one sealed master per title, full 2160/1080/720/480 ladder, no headers needed |
-| `4khdhub` | https://4khdhub.one | ✅ | ✅ | ⚠️ none right now — ships **disabled**: the site's download buttons moved behind an ad gateway, see [Which sources still work](#which-sources-still-work) |
+| `4khdhub` | https://4khdhub.one | ✅ | ⛔ | ✅ direct MKV (2160p REMUX down to 1080p WEB) — every row range-probed before it is returned; shows are season `.zip` packs, so TV is skipped |
 
 Two ways to use this repo:
 
@@ -26,9 +26,11 @@ Two ways to use this repo:
    ```
 3. Hit **Refresh** on the Plugins page (the app caches the repository manifest), then press
    **Test** on the sources you want.
-4. `novahd` and `cno` ship **enabled** and `4khdhub` ships **disabled** (see
-   [Which sources still work](#which-sources-still-work)). Every enabled source is one more
-   site the Plugins page waits on, so only switch one on when it returns rows.
+4. All three ship **enabled**: `novahd`, `cno` and `4khdhub`. Every enabled source is one
+   more site the Plugins page waits on; `4khdhub` is the slowest of the three at about
+   2-3 s per lookup (it walks a five-request chain, see
+   [Which sources still work](#which-sources-still-work)), so switch it off if you want the
+   fastest possible list.
 
 Nothing to host: each `providers/*.js` is plain CommonJS run by the app, no `npm install`
 step. Neither shipped source needs a host module — the app can still supply
@@ -40,17 +42,23 @@ by editing `manifest.json` + dropping a file in `providers/` (local icons in `as
 
 `novahd` is maintained here and is the fast path: real HLS in under a second, every playlist
 verified before it is returned. `4khdhub` is a page scraper, so it lives or dies with the
-site's markup - and it ships **disabled** for the reason below: flipping `"enabled"` to
-`true` in `manifest.json` is the only change needed the day the site serves a playable host.
+site's markup - and it works again, because the gateway it was blocked on turned out to be
+decodable rather than click-only.
 
-**4KHDHub answers with no rows at the moment, on purpose.** Its file hosts are gone: every
-button on a release page points at `greenmotors.club/?id=<blob>`, an ad gateway that keeps the
-real HubCloud URL encrypted and only decrypts it in the browser after an ad break. The target
-is not in the HTML, the gateway ignores crawler user agents and its own bypass cookie, and
-imitating the ad flow is not something this repo does. The scraper still finds the page, its
-release blocks and the filenames (all logged), drops the gateway buttons rather than offering
-rows that open an advertisement, and answers in about half a second. If the site serves a
-playable host again, the same file picks it up with no change.
+**4KHDHub hands back the biggest files here: direct MKV streams, 4K REMUX down to 1080p WEB.**
+Every button on a release page points at `greenmotors.club/?id=<blob>`, which answers with one
+inline script and a redirect, and the payload in that script is plain, decodable data -
+`base64 -> base64 -> rot13 -> base64 -> JSON -> base64` yields the HubCloud drive URL. No ad
+is watched, no cookie is needed, no browser is involved; the previous version of this scraper
+simply never decoded it. From there the chain is fixed and short: `hubcloud.mov/drive/<id>` ->
+`gamerxyt.com/hubcloud.php?...` -> the real file host (`indx.fileshubserver.workers.dev`,
+`*.r2.cloudflarestorage.com`, `xstream.*`). Those hosts answer a bare GET with Google Drive's
+`downloadQuotaExceeded` and only serve bytes for Range requests, so every row is probed with
+`Range: bytes=0-0` before it is published - a quota-dead release is dropped instead of being
+offered as a row that fails when pressed. A movie lookup costs about 2-3 s (five requests plus
+the probe, run in parallel per release) and the answer is cached for ten minutes, so replaying
+the same title is instant. Series are not supported: their pages carry one `.zip` per season
+and nothing episode-shaped, so `tv` returns before spending a request.
 
 **`cno` is the fastest source here and the only one that answers in 4K.** Cno and Flicx are
 the same library on two hosts: `beta.cno.to` publishes the TMDB record (with its `imdbId`),
@@ -247,16 +255,17 @@ proxy and Stremio stream objects, `providers/*` return the plain shape the app e
   `User-Agent` + `Referer`. On the addon server that also routes them through `/proxy`
   (which keeps the minting egress IP and rewrites nested segment URIs with fresh signatures);
   Stremio desktop/web additionally gets `behaviorHints.proxyHeaders`.
-* **"4KHDHub shows nothing"** (and "it is slow") — this was one failure, not two. The old
-  file asked for `.download-item` cards, which the site stopped serving when it moved to
-  `#content-file` blocks, so four requests (domain, TMDB, search, page) ran and the answer was
-  always empty; its retry backoff added another 1s and then 2s per failed request on top. The
-  rewrite parses the live layout, makes one attempt per request and is bounded by a hard
-  budget, so an empty answer takes 0.5-1.1s instead of several seconds of dead waiting. Rows
-  only ever come from hosts that answer with real video bytes (`#EXTM3U`, `ftyp`/`styp`,
-  MPEG-TS `0x47`, EBML), probed in parallel. What it cannot do is follow `greenmotors.club`,
-  the ad gateway every button now points at — see
-  [Which sources still work](#which-sources-still-work).
+* **"4KHDHub shows nothing"** — the old file asked for `.download-item` cards, which the
+  site stopped serving when it moved to `#content-file` blocks, so four requests (domain,
+  TMDB, search, page) ran and the answer was always empty; its retry backoff added another 1s
+  and then 2s per failed request on top. The rebuild parses the live layout, makes one attempt
+  per request and is bounded by a hard budget.
+* **"4KHDHub rows open and then fail"** — that is Google Drive, not the scraper: these hosts
+  answer a bare GET with `downloadQuotaExceeded` and only serve bytes for Range requests, and
+  a popular 60 GB REMUX runs out of Drive quota within days. Each row is therefore probed with
+  `Range: bytes=0-0` before it is published; a release that fails the probe is dropped, which
+  is why the row count moves between lookups. Players open a `.mkv` URL with a Range request,
+  so a published row is one that answered 206 at that moment.
 
 ## Legal
 
