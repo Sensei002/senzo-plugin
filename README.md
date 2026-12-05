@@ -47,16 +47,23 @@ returned by `onSettings()`), so behaviour is tunable without editing code:
 
 | scraper | keys |
 |---|---|
-| `novahd` | `maxServers`, `maxQualities`, `verify` |
+| `novahd` | `maxServers`, `maxQualities`, `verify`, `hevc` |
+
+`hevc` is on by default and is what gets the full 480/720/1080/1440 ladder: NovaHD only
+serves HD as HEVC, and a client that does not claim those levels is answered with a bare
+480p H.264 rendition. Turn it off only for a player that cannot decode HEVC.
 
 ### Why there is a time budget
 
 The Plugins page calls `getStreams()` and prints **Timed out** when a scraper is still
 waiting a few seconds later. NovaHD therefore fans every request out in parallel (`premium`
-+ `sources` + playlist verification at the same time) and returns once both jobs settle.
-Every request has its own abort deadline, so a slow CDN costs only that request.
++ `sources` at the same time), has its own abort deadline on each one, and releases the
+list as soon as `premium` answers: that is the HD path and it lands in well under a
+second, while the `/api/sources` fan-out (eight `workers.dev` playlists plus a segment
+sniff each) needs 1.5s+ and mostly ends in 403s or decoy cards, so it only fills in when
+it gets there in time. A title where premium is not held waits for it instead.
 Verification is bounded, never skipped: everything returned has still passed the decoy
-check. Measured with `npm run test:nuvio`: 0.9-2.1s per title.
+check. Measured with `npm run test:nuvio`: 0.6-1.8s per title.
 
 ## Run the addon server (Stremio)
 

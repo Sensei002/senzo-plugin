@@ -1,14 +1,14 @@
 {
   "name": "Senzo Plugin",
-  "version": "0.5.2",
+  "version": "0.5.3",
   "description": "Direct movie, TV and anime sources for Senzo. Point the app at this file's raw URL.",
   "repo": "https://github.com/Sensei002/senzo-plugin",
   "scrapers": [
     {
       "id": "novahd",
       "name": "NovaHD",
-      "description": "NovaHD real HLS: POST /api/play/premium master (multi-audio + subtitles) plus the /api/sources server list (Swift/Heron/Rive). Uses an RFC 4122 visitor id on every runtime (QuickJS included), never routes HLS through the broken desktop proxy, drops the external browser fallback, skips an unverifiable Swift token, removes image-only Heron/Rive decoys, and returns the premium master instead of a video-only variant so the audio renditions are actually reachable.",
-      "version": "1.1.7",
+      "description": "NovaHD real HLS: POST /api/play/premium master (multi-audio + subtitles) plus the /api/sources server list (Swift/Heron/Rive). Uses an RFC 4122 visitor id on every runtime (QuickJS included), never routes HLS through the broken desktop proxy, drops the external browser fallback, skips an unverifiable Swift token, removes image-only Heron/Rive decoys, and returns the premium master instead of a video-only variant so the audio renditions are actually reachable, sends the HEVC/AVC levels the server needs to build the HD ladder (a bare request is answered with 480p), and releases the list as soon as premium answers instead of waiting on the slow edge fan-out.",
+      "version": "1.1.8",
       "author": "Sensei002",
       "supportedTypes": [
         "movie",

@@ -36,6 +36,13 @@
  * variant playlist itself contains video segments only, so playing a variant
  * URL gives a picture with no sound. The master URL is the only thing that
  * carries the audio, and that is what getStreams returns now.
+ *
+ * WHY IT WAS ONLY 480P: POST /api/play/premium answers with whatever ladder the
+ * client's codec claims justify. The web player sends h265/h264/hs (HEVC and
+ * AVC levels); this scraper sent none of them, so the server fell back to a
+ * single 1150x480 avc1 rendition while novahd.cc played 2592x1080. Sending the
+ * same claims restores the full ladder - the master then lists every rendition
+ * and the player picks the one it can decode.
  */
 'use strict';
 
@@ -239,13 +246,20 @@ function sources (kind, tmdbId, season, episode, referer) {
   return getJson(BASE + '/api/sources?' + q, apiHeaders(referer));
 }
 
-/** POST /api/play/premium -> {servable, manifestUrl, runtimeSec, tracks, codec}. */
-function premium (kind, tmdbId, season, episode, referer) {
+/**
+ * POST /api/play/premium -> {servable, manifestUrl, runtimeSec, tracks, codec}.
+ *
+ * caps are the codec levels the client claims (see premiumCaps). They are not
+ * cosmetic: the server builds the master from them, and a request without them
+ * is answered with a single 480p h264 rendition.
+ */
+function premium (kind, tmdbId, season, episode, referer, caps) {
   var body = { type: kind, tmdbId: Number(tmdbId) };
   if (kind === 'show') {
     body.season = Number(season) || 1;
     body.episode = Number(episode) || 1;
   }
+  if (caps) for (var c in caps) if (caps[c] != null) body[c] = caps[c];
   return timedFetch(BASE + '/api/play/premium', {
     method: 'POST',
     headers: apiHeaders(referer, { 'content-type': 'application/json' }),
@@ -277,6 +291,24 @@ function normalizeLang (v) {
   return s ? s.slice(0, 2) : '';
 }
 
+/**
+ * WHAT DECIDES THE RESOLUTION: the web player posts the HEVC/AVC levels its
+ * device reports, and the server only builds the HD ladder for a client that
+ * claims them. The four h265 values are the best supported level for
+ * hvc1 Main/Main10 and hev1 Main/Main10 (186 = HEVC level 6.2), h264 is the
+ * best AVC level (52 = 3.4) and hs is hardware decoding. Without the fields
+ * every title comes back as a lone 480p avc1 rendition - the "website plays
+ * 1080p, SENZO only finds 480p" bug.
+ */
+function premiumCaps (settings) {
+  if (settings.hevc === false) {
+    // HEVC refused or unsupported: the highest h264 rendition the server offers
+    // is 480p, but at least every player can decode it.
+    return { h265: '0.0.0.0', h264: '52' };
+  }
+  return { h265: '186.186.186.186', h264: '52', hs: 1 };
+}
+
 function getStreams (tmdbId, mediaType, season, episode) {
   var kind = String(mediaType).toLowerCase() === 'tv' ? 'show' : 'movie';
   var referer = watchPage(kind, tmdbId, season, episode);
@@ -286,9 +318,12 @@ function getStreams (tmdbId, mediaType, season, episode) {
   var out = [];
   var used = {};
   var subs = [];
+  // Flipped when the list is released: anything that resolves afterwards must
+  // not mutate a result the app has already been handed.
+  var closed = false;
 
   function add (entry, url) {
-    if (!url || used[url]) return;
+    if (closed || !url || used[url]) return;
     used[url] = 1;
     if (subs.length && !entry.subtitles) entry.subtitles = subs;
     out.push(entry);
@@ -318,14 +353,14 @@ function getStreams (tmdbId, mediaType, season, episode) {
 
   /* 1) /api/play/premium: adaptive master + multi-audio/subtitle renditions */
   function premiumJob () {
-    return premium(kind, tmdbId, season, episode, referer).then(function (prem) {
+    return premium(kind, tmdbId, season, episode, referer, premiumCaps(settings)).then(function (prem) {
       prem = prem || {};
       if (!prem.servable || !/^https?:\/\//i.test(prem.manifestUrl || '')) {
         if (prem.reason && prem.reason !== 'not_held') console.error('[NovaHD] premium: ' + prem.reason);
         return null;
       }
       var mins = prem.runtimeSec ? Math.round(prem.runtimeSec / 60) + ' min' : '';
-      return inspectHls(prem.manifestUrl, apiHeaders(referer), 2000).then(function (master) {
+      return inspectHls(prem.manifestUrl, apiHeaders(referer), 900).then(function (master) {
         if (master && master.failed) {
           console.error('[NovaHD] premium manifest refused with HTTP ' + master.status + ' - skipped');
           return;
@@ -404,7 +439,7 @@ function getStreams (tmdbId, mediaType, season, episode) {
       list = list.slice(0, Number(settings.maxServers || 8));
       return Promise.all(list.map(function (item) {
         if (skipVerify) { pushServer(item.source, item.url, null); return null; }
-        return inspectHls(item.url, { 'User-Agent': UA, Referer: BASE + '/' }, 1800).then(function (info) {
+        return inspectHls(item.url, { 'User-Agent': UA, Referer: BASE + '/' }, 1300).then(function (info) {
           // The API already declared this URL as HLS. Verification may drop an
           // explicit HTTP refusal or the decoy card, but a timeout on a slow
           // phone connection must not hide a real source.
@@ -438,15 +473,34 @@ function getStreams (tmdbId, mediaType, season, episode) {
     }, function (e) { console.error('[NovaHD] /api/sources: ' + (e && e.message)); });
   }
 
-  var jobs = [premiumJob(), sourcesJob()];
-  return Promise.allSettled(jobs).then(function () {
-    // Never hand a watch page to the player: SENZO would either open the
-    // external browser (ads, redirects) or try to decode HTML as video. If the
-    // direct HLS endpoints gave us nothing, return an empty source list.
-    return out.slice();
-  }).catch(function (error) {
-    console.error('[NovaHD] ' + ((error && error.message) || error));
-    return out.slice();
+  // WHY THIS IS TIME-BOXED: the /api/sources fan-out is the slow half - eight
+  // workers.dev playlists cost ~1.5s on their own, before the per-server
+  // segment sniff. Premium is the HD path and lands in well under a second, so
+  // once it has produced a stream the list is released instead of being held
+  // hostage by servers that mostly 403 or answer with image decoys. A title
+  // where premium is not held keeps waiting for the fallback list.
+  // Never hand a watch page to the player: SENZO would either open the external
+  // browser (ads, redirects) or try to decode HTML as video, and this list only
+  // ever receives verified HLS URLs.
+  var PREMIUM_GRACE = 250;
+  var HARD_BUDGET = 2400;
+  var premJob = premiumJob();
+  var jobs = [premJob, sourcesJob()];
+  return new Promise(function (resolve) {
+    function finish () {
+      if (closed) return;
+      closed = true;
+      resolve(out.slice());
+    }
+    Promise.allSettled(jobs).then(finish, finish);
+    // Release as soon as premium lands (plus a short grace so a sources batch
+    // that is already in flight can finish) instead of waiting for a fixed
+    // timer: that path is the whole point of the source and it answers in
+    // under a second, while the edge servers need 2s+ to say anything.
+    premJob.then(function () {
+      setTimeout(function () { if (out.length) finish(); }, PREMIUM_GRACE);
+    }, function () {});
+    setTimeout(finish, HARD_BUDGET);
   });
 }
 
@@ -485,6 +539,11 @@ module.exports = {
       {
         type: 'switch', key: 'verify', label: 'Re-verify each playlist',
         description: 'Fetch every playlist once to be sure it is not the "video unavailable" placeholder card. Turn off for faster results.',
+        defaultValue: true
+      },
+      {
+        type: 'switch', key: 'hevc', label: 'Premium HD (HEVC)',
+        description: 'Ask for the full 480/720/1080/1440 ladder the website plays. NovaHD only serves HD as HEVC, so turn this off only if the player shows a black screen instead of video - it then falls back to a 480p H.264 render.',
         defaultValue: true
       }
     ];
