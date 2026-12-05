@@ -1,7 +1,7 @@
 {
   "name": "Senzo Plugin",
-  "version": "0.7.1",
-  "description": "Direct movie and TV sources for Senzo. NovaHD is the working, maintained source; 4KHDHub ships disabled because the site's download buttons are behind an ad gateway. Point the app at this file's raw URL.",
+  "version": "0.8.0",
+  "description": "Direct movie and TV sources for Senzo. NovaHD and Cno are the working, maintained sources; 4KHDHub ships disabled because the site's download buttons are behind an ad gateway. Point the app at this file's raw URL.",
   "repo": "https://github.com/Sensei002/senzo-plugin",
   "scrapers": [
     {
@@ -46,6 +46,30 @@
         "m3u8"
       ],
       "logo": "https://www.google.com/s2/favicons?domain=4khdhub.one&sz=128",
+      "contentLanguage": [
+        "en"
+      ]
+    },
+    {
+      "id": "cno",
+      "name": "Cno",
+      "description": "Cno (cno.to / fli.cx) HLS: TMDB id -> catalog record on beta.cno.to/screen-api (the only place the site publishes its IMDb id) -> /api/sources server list -> sealed master playlists. Their own encode comes first: 3840x2160 at 16 Mbps with a full 2160/1080/720/480 ladder, H.264 + AAC. The sealed token needs no Referer, cookie or UA, so no media URL is routed through the desktop proxy, and every master is fetched once and must answer #EXTM3U before it becomes a row.",
+      "version": "1.0.0",
+      "author": "Sensei002",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/cno.js",
+      "enabled": true,
+      "hasSettings": true,
+      "resources": [
+        "stream"
+      ],
+      "formats": [
+        "m3u8"
+      ],
+      "logo": "https://www.google.com/s2/favicons?domain=cno.to&sz=128",
       "contentLanguage": [
         "en"
       ]

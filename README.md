@@ -1,12 +1,14 @@
 # senzo-plugin
 
 Local scrapers for **Senzo**: a root `manifest.json` that lists every source, plus one
-self-contained `providers/<id>.js` file per website. Two sources ship here: `novahd` (the
-first-party source, maintained in this repo) and `4khdhub` (a page scraper for 4KHDHub).
+self-contained `providers/<id>.js` file per website. Three sources ship here: `novahd` (the
+first-party source, maintained in this repo), `cno` (the 4K path) and `4khdhub` (a page
+scraper, shipped disabled).
 
 | id | site | movie | tv | direct media |
 |---|---|---|---|---|
 | `novahd` | https://novahd.cc | ✅ | ✅ | ✅ real HLS (`/api/play/premium` + `/api/sources`: Swift/Heron/Rive, multi-audio + subs) |
+| `cno` | https://cno.to → playback on https://fli.cx | ✅ | ✅ | ✅ real HLS — one sealed master per title, full 2160/1080/720/480 ladder, no headers needed |
 | `4khdhub` | https://4khdhub.one | ✅ | ✅ | ⚠️ none right now — ships **disabled**: the site's download buttons moved behind an ad gateway, see [Which sources still work](#which-sources-still-work) |
 
 Two ways to use this repo:
@@ -24,7 +26,7 @@ Two ways to use this repo:
    ```
 3. Hit **Refresh** on the Plugins page (the app caches the repository manifest), then press
    **Test** on the sources you want.
-4. `novahd` ships **enabled** and `4khdhub` ships **disabled** (see
+4. `novahd` and `cno` ship **enabled** and `4khdhub` ships **disabled** (see
    [Which sources still work](#which-sources-still-work)). Every enabled source is one more
    site the Plugins page waits on, so only switch one on when it returns rows.
 
@@ -50,6 +52,20 @@ release blocks and the filenames (all logged), drops the gateway buttons rather 
 rows that open an advertisement, and answers in about half a second. If the site serves a
 playable host again, the same file picks it up with no change.
 
+**`cno` is the fastest source here and the only one that answers in 4K.** Cno and Flicx are
+the same library on two hosts: `beta.cno.to` publishes the TMDB record (with its `imdbId`),
+`fli.cx` publishes playback, and `/api/sources` refuses anything but an IMDb id — so the
+scraper bridges TMDB → IMDb through the catalog and caches it per title, which makes the next
+episode one request. What comes back is a *sealed* master: an opaque path, no signature, no
+Referer, no cookie, so the URL goes to the player as-is (no proxy, no headers). Every master
+is then followed into its top variant once, because playlist-level lies are common here — a
+variant that 404s minutes after the master minted it, and a "1080p" card whose playlist is
+one dead segment URI repeated 289 times. Rows are labelled from the master's declared
+`RESOLUTION`, never from the server list's opinion (`Interstellar` is sold as 4K and tops out
+at 2560x1600, `Rigel`/`Altair` are sold as 1080p and declare 800p). Measured with
+`npm run test:nuvio`: **0.39-0.99 s per title**, one 4K row; the list's eight *external*
+servers need 1.4-6.6 s for the same ladder and are only probed if the own encode refuses.
+
 **Test** on the Plugins page is the fastest way to see what is alive;
 `node scripts/nuvio-selftest.cjs --load` checks that every bundle still parses and exports
 `getStreams`, and `node scripts/nuvio-selftest.cjs 4khdhub` runs one against real lookups.
@@ -62,6 +78,7 @@ returned by `onSettings()`), so behaviour is tunable without editing code:
 | scraper | keys |
 |---|---|
 | `novahd` | `maxServers`, `maxQualities`, `verify`, `hevc` |
+| `cno` | `verify`, `maxServers` |
 | `4khdhub` | none — it takes no options |
 
 `hevc` is on by default and is what gets the full 480/720/1080/1440 ladder: NovaHD only
@@ -85,7 +102,7 @@ check. Measured with `npm run test:nuvio`: 0.6-1.8s per title.
 The NovaHD scraper exposed as a real HTTP addon (Stremio/Senzo URL install), with extra
 machinery a local scraper can't have: catalogs, quality ranking/dedupe, timeouts, cache and a
 signed HLS proxy that attaches the `Referer`/`Origin` that NovaHD's CDN demands. The addon
-server still serves **NovaHD only** — `4khdhub` is local-scraper only.
+server still serves **NovaHD only** — `4khdhub` and `cno` are local-scraper only.
 
 ```bash
 cd senzo-plugin
@@ -192,6 +209,7 @@ Manifest, timeouts, dedupe, ranking, proxy and config page come for free.
 manifest.json                 local-scraper registry (paste its raw URL in the app)
 providers/novahd.js           ← local scraper: CommonJS, fetch-only, no deps
 providers/4khdhub.js          ← local scraper: page parser, no deps either
+providers/cno.js              ← local scraper: catalog + sealed HLS, no deps
 providers/package.json        "type":"commonjs" so Node can require it (root pkg is ESM)
 scripts/nuvio-selftest.cjs    runs providers/*.js the way the app does
 scripts/selftest.js           runs the HTTP addon end-to-end
