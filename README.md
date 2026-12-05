@@ -1,13 +1,13 @@
 # senzo-plugin
 
 Local scrapers for **Senzo**: a root `manifest.json` that lists every source, plus one
-self-contained `providers/<id>.js` file per website. `novahd` is the first-party source; the
-rest are community scrapers for individual streaming, anime and regional sites.
+self-contained `providers/<id>.js` file per website. Two sources ship here: `novahd` (the
+first-party source, maintained in this repo) and `4khdhub` (a page scraper for 4KHDHub).
 
 | id | site | movie | tv | direct media |
 |---|---|---|---|---|
 | `novahd` | https://novahd.cc | ✅ | ✅ | ✅ real HLS (`/api/play/premium` + `/api/sources`: Swift/Heron/Rive, multi-audio + subs) |
-| 43 more | see `manifest.json` | | | each site's own streams |
+| `4khdhub` | https://4khdhub.one | ✅ | ✅ | ⚠️ none right now — the site's download buttons moved behind an ad gateway, see [Which sources still work](#which-sources-still-work) |
 
 Two ways to use this repo:
 
@@ -27,18 +27,30 @@ Two ways to use this repo:
 4. Every source ships **enabled**. Turn off the ones you do not need: each enabled source is
    one more site the Plugins page waits on, and a dead one only adds time to every lookup.
 
-Nothing to host: each `providers/*.js` is plain CommonJS run by the app. Bundles that need a
-DOM or a hash library import `cheerio-without-node-native` or `crypto-js`, which the app
-supplies, so there is no `npm install` step. Add/remove sites by editing `manifest.json` +
-dropping a file in `providers/` (local icons live in `assets/`).
+Nothing to host: each `providers/*.js` is plain CommonJS run by the app, no `npm install`
+step. Neither shipped source needs a host module — the app can still supply
+`cheerio-without-node-native` or `crypto-js` to a scraper that asks, but a `require` of one
+makes that file impossible to run in the self-test harness, so both parse by hand. Add a site
+by editing `manifest.json` + dropping a file in `providers/` (local icons in `assets/`).
 
 ### Which sources still work
 
-`novahd` is maintained here. The other 43 are community scrapers, each written against one
-site's markup, so a site redesign can quietly empty one. **Test** on the Plugins page is the
-fastest way to see what is alive; `node scripts/nuvio-selftest.cjs --load` checks that every
-bundle still parses and exports `getStreams`, and `node scripts/nuvio-selftest.cjs 4khdhub`
-runs one against real lookups.
+`novahd` is maintained here and is the fast path: real HLS in under a second, every playlist
+verified before it is returned. `4khdhub` is a page scraper, so it lives or dies with the
+site's markup.
+
+**4KHDHub answers with no rows at the moment, on purpose.** Its file hosts are gone: every
+button on a release page points at `greenmotors.club/?id=<blob>`, an ad gateway that keeps the
+real HubCloud URL encrypted and only decrypts it in the browser after an ad break. The target
+is not in the HTML, the gateway ignores crawler user agents and its own bypass cookie, and
+imitating the ad flow is not something this repo does. The scraper still finds the page, its
+release blocks and the filenames (all logged), drops the gateway buttons rather than offering
+rows that open an advertisement, and answers in about half a second. If the site serves a
+playable host again, the same file picks it up with no change.
+
+**Test** on the Plugins page is the fastest way to see what is alive;
+`node scripts/nuvio-selftest.cjs --load` checks that every bundle still parses and exports
+`getStreams`, and `node scripts/nuvio-selftest.cjs 4khdhub` runs one against real lookups.
 
 ### Scraper settings (`globalThis.SCRAPER_SETTINGS`)
 
@@ -48,6 +60,7 @@ returned by `onSettings()`), so behaviour is tunable without editing code:
 | scraper | keys |
 |---|---|
 | `novahd` | `maxServers`, `maxQualities`, `verify`, `hevc` |
+| `4khdhub` | none — it takes no options |
 
 `hevc` is on by default and is what gets the full 480/720/1080/1440 ladder: NovaHD only
 serves HD as HEVC, and a client that does not claim those levels is answered with a bare
@@ -70,7 +83,7 @@ check. Measured with `npm run test:nuvio`: 0.6-1.8s per title.
 The NovaHD scraper exposed as a real HTTP addon (Stremio/Senzo URL install), with extra
 machinery a local scraper can't have: catalogs, quality ranking/dedupe, timeouts, cache and a
 signed HLS proxy that attaches the `Referer`/`Origin` that NovaHD's CDN demands. The addon
-server still serves **NovaHD only** — the community sources above are local-scraper only.
+server still serves **NovaHD only** — `4khdhub` is local-scraper only.
 
 ```bash
 cd senzo-plugin
@@ -176,6 +189,7 @@ Manifest, timeouts, dedupe, ranking, proxy and config page come for free.
 ```
 manifest.json                 local-scraper registry (paste its raw URL in the app)
 providers/novahd.js           ← local scraper: CommonJS, fetch-only, no deps
+providers/4khdhub.js          ← local scraper: page parser, no deps either
 providers/package.json        "type":"commonjs" so Node can require it (root pkg is ESM)
 scripts/nuvio-selftest.cjs    runs providers/*.js the way the app does
 scripts/selftest.js           runs the HTTP addon end-to-end
@@ -213,6 +227,16 @@ proxy and Stremio stream objects, `providers/*` return the plain shape the app e
   `User-Agent` + `Referer`. On the addon server that also routes them through `/proxy`
   (which keeps the minting egress IP and rewrites nested segment URIs with fresh signatures);
   Stremio desktop/web additionally gets `behaviorHints.proxyHeaders`.
+* **"4KHDHub shows nothing"** (and "it is slow") — this was one failure, not two. The old
+  file asked for `.download-item` cards, which the site stopped serving when it moved to
+  `#content-file` blocks, so four requests (domain, TMDB, search, page) ran and the answer was
+  always empty; its retry backoff added another 1s and then 2s per failed request on top. The
+  rewrite parses the live layout, makes one attempt per request and is bounded by a hard
+  budget, so an empty answer takes 0.5-1.1s instead of several seconds of dead waiting. Rows
+  only ever come from hosts that answer with real video bytes (`#EXTM3U`, `ftyp`/`styp`,
+  MPEG-TS `0x47`, EBML), probed in parallel. What it cannot do is follow `greenmotors.club`,
+  the ad gateway every button now points at — see
+  [Which sources still work](#which-sources-still-work).
 
 ## Legal
 
