@@ -9,7 +9,7 @@ first-party source, maintained in this repo), `cno` (the sealed 4K HLS path) and
 |---|---|---|---|---|
 | `novahd` | https://novahd.cc | ✅ | ✅ | ✅ real HLS (`/api/play/premium` + `/api/sources`: Swift/Heron/Rive, multi-audio + subs) |
 | `cno` | https://cno.to → playback on https://fli.cx | ✅ | ✅ | ✅ real HLS — one sealed master per title, full 2160/1080/720/480 ladder, no headers needed |
-| `4khdhub` | https://4khdhub.one | ✅ | ⛔ | ✅ direct MKV (2160p REMUX down to 1080p WEB) — every row range-probed before it is returned; shows are season `.zip` packs, so TV is skipped |
+| `4khdhub` | https://4khdhub.one | ✅ | ⛔ | ✅ direct MKV, one row per resolution tier (2160p REMUX → 1080p → 720p where the site has it); every row range-probed before it is returned; shows are season `.zip` packs, so TV is skipped |
 
 Two ways to use this repo:
 
@@ -55,10 +55,17 @@ simply never decoded it. From there the chain is fixed and short: `hubcloud.mov/
 `*.r2.cloudflarestorage.com`, `xstream.*`). Those hosts answer a bare GET with Google Drive's
 `downloadQuotaExceeded` and only serve bytes for Range requests, so every row is probed with
 `Range: bytes=0-0` before it is published - a quota-dead release is dropped instead of being
-offered as a row that fails when pressed. A movie lookup costs about 2-3 s (five requests plus
+offered as a row that fails when pressed. A movie lookup costs about 2-4 s (five requests plus
 the probe, run in parallel per release) and the answer is cached for ten minutes, so replaying
 the same title is instant. Series are not supported: their pages carry one `.zip` per season
 and nothing episode-shaped, so `tv` returns before spending a request.
+
+**Resolutions: 4KHDHub publishes 2160p, 1080p and (on older titles) 720p - never 1440p.** The
+list hands back one row per tier that exists for the title, best first, so a film with three
+2160p REMUX files and five 1080p encodes now gives a 4K row *and* a 1080p row instead of two
+4K rows. Two or three releases are walked per tier in parallel, because Drive quota kills the
+largest file first: if every 1080p release on a title is quota-dead that tier is dropped rather
+than shown dead, which is why the row count can still move between lookups.
 
 **`cno` is the fastest source here and the only one that answers in 4K.** Cno and Flicx are
 the same library on two hosts: `beta.cno.to` publishes the TMDB record (with its `imdbId`),
@@ -266,6 +273,10 @@ proxy and Stremio stream objects, `providers/*` return the plain shape the app e
   `Range: bytes=0-0` before it is published; a release that fails the probe is dropped, which
   is why the row count moves between lookups. Players open a `.mkv` URL with a Range request,
   so a published row is one that answered 206 at that moment.
+* **"4KHDHub only shows 4K"** — the selection took the N tallest release blocks, so on a
+  film with three 2160p REMUX files the 1080p blocks sat below the cut and were never fetched.
+  It now picks by resolution tier instead (two or three releases per tier, all walked in
+  parallel), publishes at most one row per tier, and probes each row before returning it.
 
 ## Legal
 

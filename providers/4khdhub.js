@@ -43,7 +43,8 @@ var UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, l
 
 var T = { domain: 2500, tmdb: 3500, search: 6000, page: 5000, gw: 5000, drive: 5000, host: 5000, probe: 4200, budget: 15000 };
 var PROBE_N = 3;        // release blocks carried through the full chain
-var MAX_ROWS = 4;
+var MAX_PICKS = 6;      // releases walked in parallel (two or three per tier)
+var MAX_ROWS = 4;       // published rows: at most one per resolution tier
 
 var cache = { domain: '', at: 0, tmdb: {}, rows: {} };
 var ROWS_TTL = 600000;  // a verified release stays playable well past this
@@ -218,6 +219,7 @@ function heightOf (title) {
 
 function qualityOf (height) {
   if (height >= 2000) return '4K';
+  if (height >= 1300) return '1440p';
   if (height >= 1000) return '1080p';
   if (height >= 700) return '720p';
   if (height >= 450) return '480p';
@@ -381,6 +383,35 @@ function row (cand, file, total, height) {
   };
 }
 
+/* One row per resolution tier is the contract; two releases per tier are
+   walked because a 66 GB REMUX runs out of Drive quota and would otherwise
+   take the whole 4K (or 1080p) tier down with it. Taking simply the N
+   tallest blocks was the bug behind "only 4K shows": on a film with three
+   2160p files the 1080p blocks sat below the cut and were never fetched. */
+function pickTiers (list) {
+  var seenTiers = {};
+  var distinct = 0;
+  for (var n = 0; n < list.length; n++) {
+    var key = qualityOf(list[n].height);
+    if (seenTiers[key]) continue;
+    seenTiers[key] = 1;
+    distinct++;
+  }
+  /* a film usually serves two tiers, so the per-tier ladder is deeper there:
+     the 1080p REMUX releases are the ones Drive quota kills first */
+  var perTier = distinct <= 2 ? 3 : 2;
+  var picks = [];
+  var tiers = {};
+  for (var i = 0; i < list.length && picks.length < MAX_PICKS; i++) {
+    var tier = qualityOf(list[i].height);
+    var used = tiers[tier] || 0;
+    if (used >= perTier) continue;
+    tiers[tier] = used + 1;
+    picks.push(list[i]);
+  }
+  return picks.length ? picks : list.slice(0, 1);
+}
+
 /* Movies only: a series page carries season .zip packs, which no player can
    open as a stream, so the call returns before spending a single request. */
 function getStreams (tmdbId, type, season, episode) {
@@ -405,47 +436,45 @@ function getStreams (tmdbId, type, season, episode) {
         if (!list.length) { log('no release blocks'); return []; }
         for (var i = 0; i < list.length; i++) list[i].height = heightOf(list[i].title);
         list.sort(function (a, b) { return b.height - a.height; });
-        var picks = list.slice(0, PROBE_N);
-        return Promise.all(picks.map(function (cand) { return walk(cand, root, deadline); })).then(function (chains) {
-          var live = [];
-          var spare = [];
-          for (var j = 0; j < chains.length; j++) {
-            var chain = chains[j];
-            if (!chain) continue;
-            spare.push(chain);
-            for (var k = 0; k < chain.files.length; k++) live.push({ chain: chain, file: chain.files[k] });
-          }
-          if (!live.length) { log('chain produced no file host'); return []; }
-          live = live.slice(0, PROBE_N + 1);
-          return Promise.all(live.map(function (item) {
-            return probe(item.file, T.probe).then(function (check) {
-              return { item: item, check: check };
+        var picks = pickTiers(list);
+        log('tiers: ' + picks.map(function (c) { return qualityOf(c.height); }).join(', '));
+        /* the probe starts as soon as its own chain lands, so a slow gateway
+           costs only its own time instead of holding up every other tier */
+        var jobs = picks.map(function (cand) {
+          return walk(cand, root, deadline).then(function (chain) {
+            if (!chain || !chain.files.length) return null;
+            var target = chain.files[0];
+            return probe(target, T.probe).then(function (check) {
+              return { chain: chain, file: target, check: check };
             });
-          })).then(function (checks) {
-            var rows = [];
-            var seen = {};
-            for (var m = 0; m < checks.length; m++) {
-              var item = checks[m].item;
-              var check = checks[m].check;
-              if (!playable(check)) {
-                log(item.chain.cand.title.slice(0, 34) + ': ' + (check.status || 'timeout') + ' - dropped');
-                continue;
-              }
-              if (seen[item.file]) continue;
-              seen[item.file] = 1;
-              rows.push(row(item.chain.cand, item.file, check.total, item.chain.cand.height));
-            }
-            rows.sort(function (a, b) { return (b.quality === '4K' ? 1 : 0) - (a.quality === '4K' ? 1 : 0); });
-            if (!rows.length && spare.length) {
-              var best = spare[0];
-              log('nothing verified - offering the top release unverified');
-              rows.push(row(best.cand, best.files[0], 0, best.cand.height));
-            }
-            var final = rows.slice(0, MAX_ROWS);
-            if (final.length) cache.rows[String(tmdbId)] = { at: Date.now(), rows: final };
-            log(final.length + ' row(s) in ' + (Date.now() - started) + ' ms');
-            return final;
           });
+        });
+        return Promise.all(jobs).then(function (landed) {
+          var rows = [];
+          var quals = {};
+          var spare = [];
+          for (var j = 0; j < landed.length; j++) {
+            var item = landed[j];
+            if (!item) continue;
+            if (!playable(item.check)) {
+              log(item.chain.cand.title.slice(0, 34) + ': ' + (item.check.status || 'timeout') + ' - dropped');
+              spare.push(item.chain);
+              continue;
+            }
+            var label = qualityOf(item.chain.cand.height);
+            if (quals[label]) continue;        // one row per resolution tier
+            quals[label] = 1;
+            rows.push(row(item.chain.cand, item.file, item.check.total, item.chain.cand.height));
+          }
+          rows.sort(function (x, y) { return (y.quality === '4K' ? 1 : 0) - (x.quality === '4K' ? 1 : 0); });
+          if (!rows.length && spare.length) {
+            log('nothing verified - offering the top release unverified');
+            rows.push(row(spare[0].cand, spare[0].files[0], 0, spare[0].cand.height));
+          }
+          var final = rows.slice(0, MAX_ROWS);
+          if (final.length) cache.rows[String(tmdbId)] = { at: Date.now(), rows: final };
+          log(final.length + ' row(s) in ' + (Date.now() - started) + ' ms');
+          return final;
         });
       });
     });

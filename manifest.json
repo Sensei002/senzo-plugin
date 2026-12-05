@@ -1,6 +1,6 @@
 {
   "name": "Senzo Plugin",
-  "version": "0.8.1",
+  "version": "0.8.2",
   "description": "Direct movie and TV sources for Senzo. NovaHD and Cno are the working, maintained sources; 4KHDHub ships disabled because the site's download buttons are behind an ad gateway. Point the app at this file's raw URL.",
   "repo": "https://github.com/Sensei002/senzo-plugin",
   "scrapers": [
@@ -32,7 +32,7 @@
       "id": "4khdhub",
       "name": "4KHDHub",
       "description": "4KHDHub page scraper for movies: TMDB title -> search card -> release page -> release blocks (regex only, no cheerio, so it runs in the self-test harness). The greenmotors.club gateway is decoded rather than clicked - its payload is base64 -> base64 -> rot13 -> base64 -> JSON, and the result is a HubCloud drive URL - then the HubCloud download page is walked to the real file host (indx.fileshubserver.workers.dev, *.r2.cloudflarestorage.com). Every row is range-probed before it is published, because those hosts answer a bare GET with Google Drive's downloadQuotaExceeded and only serve bytes for Range requests. Rows are direct MKV files (REMUX to 1080p WEB), so playback starts as soon as the player requests a range. Series are not supported: their pages carry season .zip packs with no episode files, so TV returns nothing.",
-      "version": "3.0.0",
+      "version": "3.1.0",
       "author": "Sensei002",
       "supportedTypes": [
         "movie"
