@@ -7,7 +7,7 @@ rest are community scrapers for individual streaming, anime and regional sites.
 | id | site | movie | tv | direct media |
 |---|---|---|---|---|
 | `novahd` | https://novahd.cc | ✅ | ✅ | ✅ real HLS (`/api/play/premium` + `/api/sources`: Swift/Heron/Rive, multi-audio + subs) |
-| 66 more | see `manifest.json` | | | each site's own streams |
+| 43 more | see `manifest.json` | | | each site's own streams |
 
 Two ways to use this repo:
 
@@ -34,7 +34,7 @@ dropping a file in `providers/` (local icons live in `assets/`).
 
 ### Which sources still work
 
-`novahd` is maintained here. The other 66 are community scrapers, each written against one
+`novahd` is maintained here. The other 43 are community scrapers, each written against one
 site's markup, so a site redesign can quietly empty one. **Test** on the Plugins page is the
 fastest way to see what is alive; `node scripts/nuvio-selftest.cjs --load` checks that every
 bundle still parses and exports `getStreams`, and `node scripts/nuvio-selftest.cjs 4khdhub`
