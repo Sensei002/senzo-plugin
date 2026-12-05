@@ -32,7 +32,7 @@ const QUALITY_RANK = { '4k': 5, '2160p': 5, '1440p': 4, '1080p': 3, '720p': 2, '
 function isDirect(url) {
   const u = String(url || '');
   if (/\.(m3u8|mp4|mkv|webm|ts|mpd)(\?|$)/i.test(u)) return true;
-  if (/(\/p\/|\/m\/|\/i\/)[0-9a-f]{12,}/i.test(u)) return true;
+  if (/(\/p\/|\/m\/|\/i\/)[A-Za-z0-9][A-Za-z0-9._-]{11,}/.test(u)) return true;
   if (/[?&]e=[A-Za-z0-9_-]{16,}/.test(u) && !/\/(watch|play|embed)\//i.test(u)) return true;
   return false;
 }

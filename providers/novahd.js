@@ -29,6 +29,13 @@
  * first segment's Content-Type is checked and image-only playlists are dropped.
  * Premium is AES-128 + fMP4 and is deliberately exempt from that check because
  * its encrypted segments are served as image/png.
+ *
+ * WHY PREMIUM PLAYED MUTED: the premium master lists one video variant that
+ * declares AUDIO="a", and eight #EXT-X-MEDIA:TYPE=AUDIO renditions (en, es,
+ * esla, fr, hi, ptbr_r1, ru, ukr) plus fourteen subtitle renditions. The
+ * variant playlist itself contains video segments only, so playing a variant
+ * URL gives a picture with no sound. The master URL is the only thing that
+ * carries the audio, and that is what getStreams returns now.
  */
 'use strict';
 
@@ -174,6 +181,13 @@ function inspectNow (url, headers, ms) {
         var bw = Number((lines[i].match(/BANDWIDTH=(\d+)/) || [])[1] || 0);
         if (path) { height = Math.max(height, h); variants.push({ url: absolute(path, url), height: h, bandwidth: bw }); }
       }
+      // NovaHD premium ships video-only variant playlists and puts every
+      // language in a separate #EXT-X-MEDIA:TYPE=AUDIO group on the master.
+      // A variant URL played on its own is silent, so the caller has to keep
+      // the master whenever this group exists.
+      var audioLines = lines.filter(function (l) {
+        return /^#EXT-X-MEDIA:/.test(l) && /TYPE=AUDIO/.test(l);
+      });
       var info = {
         url: url,
         seconds: Math.round(seconds),
@@ -186,7 +200,9 @@ function inspectNow (url, headers, ms) {
         variants: variants,
         height: height,
         audios: langsOf(text, 'AUDIO'),
-        subs: langsOf(text, 'SUBTITLES')
+        subs: langsOf(text, 'SUBTITLES'),
+        altAudio: audioLines.length > 0,
+        audioCount: audioLines.length
       };
       // An unencrypted media playlist whose first segment is an image is the
       // Heron/Rive still-frame decoy, not a video. Premium uses AES-128 and
@@ -328,6 +344,25 @@ function getStreams (tmdbId, mediaType, season, episode) {
               .filter(Boolean).join(' · '),
             url: prem.manifestUrl,
             quality: 'auto',
+            format: 'hls',
+            provider: PROVIDER
+          }, prem.manifestUrl);
+          return;
+        }
+        // THE "NO SOUND" BUG: a premium variant playlist carries video
+        // segments only, while the audio sits in the master's #EXT-X-MEDIA
+        // group. Returning v.url handed the player a silent track, so whenever
+        // a separate audio group exists the master is the only correct answer.
+        if (master.altAudio) {
+          var mq = qualityFromHeight(master.height) || 'auto';
+          add({
+            name: PROVIDER + ' · Premium' + (mq === 'auto' ? '' : ' ' + mq.toUpperCase()),
+            title: [mq === 'auto' ? 'HLS' : mq.toUpperCase(), mins,
+              prem.codec ? String(prem.codec).toUpperCase() : '',
+              master.audioCount > 1 ? master.audioCount + ' audio' : '',
+              master.subs.length ? master.subs.length + ' subs' : ''].filter(Boolean).join(' · '),
+            url: prem.manifestUrl,
+            quality: mq,
             format: 'hls',
             provider: PROVIDER
           }, prem.manifestUrl);
