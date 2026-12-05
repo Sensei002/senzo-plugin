@@ -17,8 +17,10 @@
  *   POST /api/play/premium {type,tmdbId,...}                    (adaptive master)
  *   GET  /api/trending /api/movies /api/shows /api/search       (catalogs)
  *
- * Every playlist is still passed through inspectHls() before being handed to
- * the app, so a placeholder can never reach the player again.
+ * Every playlist that can be reached is still passed through inspectHls(), so
+ * a recognised placeholder can never reach the player. A check that times out
+ * keeps the API's HLS entry: a slow phone connection must not hide the source
+ * the browser would have played.
  */
 'use strict';
 
@@ -34,8 +36,8 @@ var MIN_SECONDS = 120;
 var PROVIDER = 'NovaHD';
 /*
  * Every request has its own abort deadline and the premium/sources jobs run
- * together. The app receives the verified streams once both jobs settle; a slow
- * server only costs its own timeout, never the whole scrape.
+ * together. The app receives the streams once both jobs settle; a slow server
+ * only costs its own timeout, never the whole scrape.
  */
 
 function sleep (ms) { return new Promise(function (r) { setTimeout(function () { r(); }, ms); }); }
@@ -264,13 +266,28 @@ function getStreams (tmdbId, mediaType, season, episode) {
         if (prem.reason && prem.reason !== 'not_held') console.error('[NovaHD] premium: ' + prem.reason);
         return null;
       }
+      var mins = prem.runtimeSec ? Math.round(prem.runtimeSec / 60) + ' min' : '';
       return inspectHls(prem.manifestUrl, apiHeaders(referer), 2000).then(function (master) {
-        if (!master) return;
-        if (master.placeholder) {
+        if (master && master.placeholder) {
           console.error('[NovaHD] premium manifest is the placeholder card - skipped');
           return;
         }
-        var mins = prem.runtimeSec ? Math.round(prem.runtimeSec / 60) + ' min' : '';
+        if (!master) {
+          // Verification is best-effort: the API already said this master is
+          // servable, and a slow mobile network must not hide the only source
+          // the browser would have played.
+          add({
+            name: PROVIDER + ' · Premium',
+            title: ['HLS', mins, prem.codec ? String(prem.codec).toUpperCase() : '']
+              .filter(Boolean).join(' · '),
+            url: prem.manifestUrl,
+            quality: 'auto',
+            format: 'hls',
+            headers: { 'User-Agent': UA, Referer: BASE + '/' },
+            provider: PROVIDER
+          }, prem.manifestUrl);
+          return;
+        }
         var list = master.variants.length ? master.variants.slice() : [{ url: master.url, height: master.height, bandwidth: 0 }];
         list.sort(function (a, b) { return (b.height - a.height) || (b.bandwidth - a.bandwidth); });
         list.slice(0, Number(settings.maxQualities || 3)).forEach(function (v) {
@@ -309,7 +326,14 @@ function getStreams (tmdbId, mediaType, season, episode) {
       return Promise.all(list.map(function (item) {
         if (skipVerify) { pushServer(item.source, item.url, null); return null; }
         return inspectHls(item.url, { 'User-Agent': UA }, 1800).then(function (info) {
-          if (!info) { console.error('[NovaHD] ' + item.source.provider + ': not a playlist - skipped'); return; }
+          // The API already declared this URL as HLS. Verification may only
+          // drop a playlist it actually saw and recognised as the decoy card;
+          // a timeout on a slow phone connection must not hide a real source.
+          if (!info) {
+            console.error('[NovaHD] ' + item.source.provider + ': unverified, kept');
+            pushServer(item.source, item.url, null);
+            return;
+          }
           if (info.placeholder || info.distinct < MIN_DISTINCT) {
             console.error('[NovaHD] ' + item.source.provider + ' is the placeholder card - skipped');
             return;

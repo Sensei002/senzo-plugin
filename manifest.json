@@ -1,14 +1,14 @@
 {
   "name": "Senzo Plugin - All in One local scrapers",
-  "version": "0.3.1",
+  "version": "0.4.1",
   "description": "NovaHD + HollyMovieHD + 1Flex as Nuvio / Senzo local scrapers. Point the app at this file's raw URL and enable what you want.",
   "repo": "https://github.com/Sensei002/senzo-plugin",
   "scrapers": [
     {
       "id": "novahd",
       "name": "NovaHD",
-      "description": "NovaHD real HLS: POST /api/play/premium master (multi-audio + subtitles) plus the /api/sources server list (Swift/Heron/Rive). Playlists are verified, so the 'video unavailable' decoy is filtered out.",
-      "version": "1.1.1",
+      "description": "NovaHD real HLS: POST /api/play/premium master (multi-audio + subtitles) plus the /api/sources server list (Swift/Heron/Rive). Playlists are checked when reachable (the 'video unavailable' decoy is dropped); an unreachable check no longer hides a real source.",
+      "version": "1.1.2",
       "author": "Sensei002",
       "supportedTypes": [
         "movie",
