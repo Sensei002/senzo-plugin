@@ -23,6 +23,12 @@
  * a recognised placeholder can never reach the player. A check that times out
  * keeps the API's HLS entry: a slow phone connection must not hide the source
  * the browser would have played.
+ *
+ * Heron/Rive currently answer with an unencrypted HLS playlist whose "segments"
+ * are JPEG stills. They parse as HLS but no video decoder can play them, so the
+ * first segment's Content-Type is checked and image-only playlists are dropped.
+ * Premium is AES-128 + fMP4 and is deliberately exempt from that check because
+ * its encrypted segments are served as image/png.
  */
 'use strict';
 
@@ -168,7 +174,7 @@ function inspectNow (url, headers, ms) {
         var bw = Number((lines[i].match(/BANDWIDTH=(\d+)/) || [])[1] || 0);
         if (path) { height = Math.max(height, h); variants.push({ url: absolute(path, url), height: h, bandwidth: bw }); }
       }
-      return {
+      var info = {
         url: url,
         seconds: Math.round(seconds),
         segments: refs.length,
@@ -182,6 +188,15 @@ function inspectNow (url, headers, ms) {
         audios: langsOf(text, 'AUDIO'),
         subs: langsOf(text, 'SUBTITLES')
       };
+      // An unencrypted media playlist whose first segment is an image is the
+      // Heron/Rive still-frame decoy, not a video. Premium uses AES-128 and
+      // serves its encrypted segments as image/png, so never sniff those.
+      if (variants.length || !refs.length || /#EXT-X-KEY:/.test(text)) return info;
+      return timedFetch(absolute(refs[0], url), { headers: hdr }, ms || 2000).then(function (seg) {
+        var ct = String((seg.headers && seg.headers.get('content-type')) || '').toLowerCase();
+        if (/^image\//.test(ct)) { info.image = true; }
+        return info;
+      }, function () { return info; });
     }, function (e) {
       console.error('[NovaHD] inspect failed: ' + (e && e.message));
       return null;
@@ -372,6 +387,10 @@ function getStreams (tmdbId, mediaType, season, episode) {
             }
             console.error('[NovaHD] ' + item.source.provider + ': unverified, kept');
             pushServer(item.source, item.url, null);
+            return;
+          }
+          if (info.image) {
+            console.error('[NovaHD] ' + item.source.provider + ' is an image-only decoy - skipped');
             return;
           }
           if (info.placeholder || info.distinct < MIN_DISTINCT) {
