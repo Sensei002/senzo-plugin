@@ -41,7 +41,7 @@ returned by `onSettings()`), so behaviour is tunable without editing code:
 
 | scraper | keys |
 |---|---|
-| `novahd` | `timeoutMs` (hard time budget, default 2500), `maxServers`, `maxQualities`, `verify`, `returnWatchPage` |
+| `novahd` | `maxServers`, `maxQualities`, `verify`, `returnWatchPage` |
 | `flexplay` | `timeoutMs` (default 2500), `serverFilter` (`MAIN_1,VIDUKI,…` order/pin), `maxServers`, `resolveTimeout`, `keepPlayerPages` |
 | `hollymoviehd` | `cookies`, `userAgent` (Cloudflare session), `tmdbApiKey`, `websiteFallback` |
 
@@ -50,10 +50,11 @@ returned by `onSettings()`), so behaviour is tunable without editing code:
 The Plugins page calls `getStreams()` and prints **Timed out** when a scraper is still
 waiting a few seconds later. Both scrapers therefore fan every request out in parallel
 (NovaHD: `premium` + `sources` + playlist verification at the same time; 1Flex: all embed
-pages at once) and answer with whatever verified before `timeoutMs`, exiting early once a
-few good streams are in. Verification is bounded, never skipped: everything returned has
-still passed the decoy check. Measured with `npm run test:nuvio`: NovaHD 0.5-2s,
-1Flex 1.2-1.9s.
+pages at once). 1Flex answers with whatever verified before `timeoutMs`, exiting early
+once a few good streams are in. NovaHD returns once both jobs settle; every request has
+its own abort deadline, so a slow CDN costs only that request. Verification is bounded,
+never skipped: everything returned has still passed the decoy check. Measured with
+`npm run test:nuvio`: NovaHD 0.5-2s, 1Flex 1.2-1.9s.
 
 ## Run the addon server (Stremio)
 

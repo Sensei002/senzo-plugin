@@ -33,13 +33,10 @@ var MIN_DISTINCT = 4;
 var MIN_SECONDS = 120;
 var PROVIDER = 'NovaHD';
 /*
- * The app's Test button gives up after a few seconds, so this scraper must
- * never wait for its slowest server: every job runs in parallel and the answer
- * is whatever verified before the deadline (settings.timeoutMs, default
- * BUDGET_MS), with an early exit once EARLY_GOOD streams are in.
+ * Every request has its own abort deadline and the premium/sources jobs run
+ * together. The app receives the verified streams once both jobs settle; a slow
+ * server only costs its own timeout, never the whole scrape.
  */
-var BUDGET_MS = 2500;
-var EARLY_GOOD = 4;
 
 function sleep (ms) { return new Promise(function (r) { setTimeout(function () { r(); }, ms); }); }
 
@@ -226,20 +223,17 @@ function getStreams (tmdbId, mediaType, season, episode) {
   var kind = String(mediaType).toLowerCase() === 'tv' ? 'show' : 'movie';
   var referer = watchPage(kind, tmdbId, season, episode);
   var settings = globalThis.SCRAPER_SETTINGS || {};
-  var budget = Math.max(800, Number(settings.timeoutMs) || BUDGET_MS);
   var skipVerify = settings.verify === false;
 
   var out = [];
   var used = {};
   var subs = [];
-  var early = null;
 
   function add (entry, url) {
     if (!url || used[url]) return;
     used[url] = 1;
     if (subs.length && !entry.subtitles) entry.subtitles = subs;
     out.push(entry);
-    if (out.length >= EARLY_GOOD && early) { var fire = early; early = null; fire(); }
   }
 
   function pushServer (source, url, info) {
@@ -254,6 +248,7 @@ function getStreams (tmdbId, mediaType, season, episode) {
       url: url,
       quality: quality,
       language: lang,
+      format: 'hls',
       // tokens are visitor/IP pinned -> present UA+Referer so playback stays
       // on the host that minted them
       headers: { 'User-Agent': UA, Referer: BASE + '/' },
@@ -288,6 +283,7 @@ function getStreams (tmdbId, mediaType, season, episode) {
               master.subs.length ? master.subs.length + ' subs' : ''].filter(Boolean).join(' · '),
             url: v.url,
             quality: quality,
+            format: 'hls',
             headers: { 'User-Agent': UA, Referer: BASE + '/' },
             provider: PROVIDER
           }, v.url);
@@ -325,13 +321,7 @@ function getStreams (tmdbId, mediaType, season, episode) {
   }
 
   var jobs = [premiumJob(), sourcesJob()];
-  var all = Promise.allSettled(jobs).then(function () { return out; });
-  var stop = new Promise(function (r) {
-    early = function () { r(); };
-    setTimeout(function () { r(); }, budget);
-  });
-
-  return Promise.race([all, stop]).then(function () {
+  return Promise.allSettled(jobs).then(function () {
     var streams = out.slice();
     if (!streams.length && settings.returnWatchPage !== false) {
       return [{
@@ -382,10 +372,6 @@ module.exports = {
       {
         type: 'input', key: 'maxServers', label: 'Max servers',
         description: 'How many entries of the /api/sources server list to keep (default 8).'
-      },
-      {
-        type: 'input', key: 'timeoutMs', label: 'Time budget (ms)',
-        description: 'Hard deadline for the whole scrape. Whatever verified by then is returned, so a slow CDN never makes the app time out. Default 2500.'
       },
       {
         type: 'switch', key: 'verify', label: 'Re-verify each playlist',
