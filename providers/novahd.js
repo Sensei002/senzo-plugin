@@ -124,8 +124,14 @@ function inspectNow (url, headers, ms) {
   // keeps a 900 KB premium master from eating the whole time budget
   var hdr = Object.assign({ 'User-Agent': UA, Range: 'bytes=0-65535' }, headers || {});
   return timedFetch(url, { headers: hdr }, ms || 2000)
-    .then(function (res) { return res.text(); })
+    .then(function (res) {
+      // An explicit HTTP refusal (expired token, wrong region) is final;
+      // a network error or a dead line is not, and is kept by the caller.
+      if (!res.ok) return { failed: true, status: res.status, url: url };
+      return res.text();
+    })
     .then(function (text) {
+      if (text && text.failed) return text;
       text = String(text || '');
       if (!/#EXTM3U/.test(text.slice(0, 4096))) return null;
       var lines = text.split('\n').map(function (l) { return l.trim(); });
@@ -268,6 +274,10 @@ function getStreams (tmdbId, mediaType, season, episode) {
       }
       var mins = prem.runtimeSec ? Math.round(prem.runtimeSec / 60) + ' min' : '';
       return inspectHls(prem.manifestUrl, apiHeaders(referer), 2000).then(function (master) {
+        if (master && master.failed) {
+          console.error('[NovaHD] premium manifest refused with HTTP ' + master.status + ' - skipped');
+          return;
+        }
         if (master && master.placeholder) {
           console.error('[NovaHD] premium manifest is the placeholder card - skipped');
           return;
@@ -325,10 +335,14 @@ function getStreams (tmdbId, mediaType, season, episode) {
       list = list.slice(0, Number(settings.maxServers || 8));
       return Promise.all(list.map(function (item) {
         if (skipVerify) { pushServer(item.source, item.url, null); return null; }
-        return inspectHls(item.url, { 'User-Agent': UA }, 1800).then(function (info) {
-          // The API already declared this URL as HLS. Verification may only
-          // drop a playlist it actually saw and recognised as the decoy card;
-          // a timeout on a slow phone connection must not hide a real source.
+        return inspectHls(item.url, { 'User-Agent': UA, Referer: BASE + '/' }, 1800).then(function (info) {
+          // The API already declared this URL as HLS. Verification may drop an
+          // explicit HTTP refusal or the decoy card, but a timeout on a slow
+          // phone connection must not hide a real source.
+          if (info && info.failed) {
+            console.error('[NovaHD] ' + item.source.provider + ': HTTP ' + info.status + ' - skipped');
+            return;
+          }
           if (!info) {
             console.error('[NovaHD] ' + item.source.provider + ': unverified, kept');
             pushServer(item.source, item.url, null);
