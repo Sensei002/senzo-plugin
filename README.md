@@ -36,8 +36,8 @@ dropping a file in `providers/` (local icons live in `assets/`).
 
 `novahd` is maintained here. The other 66 are community scrapers, each written against one
 site's markup, so a site redesign can quietly empty one. **Test** on the Plugins page is the
-fastest way to see what is alive; `node scripts/source-selftest.cjs --load` checks that every
-bundle still parses and exports `getStreams`, and `node scripts/source-selftest.cjs 4khdhub`
+fastest way to see what is alive; `node scripts/nuvio-selftest.cjs --load` checks that every
+bundle still parses and exports `getStreams`, and `node scripts/nuvio-selftest.cjs 4khdhub`
 runs one against real lookups.
 
 ### Scraper settings (`globalThis.SCRAPER_SETTINGS`)
@@ -56,7 +56,7 @@ waiting a few seconds later. NovaHD therefore fans every request out in parallel
 + `sources` + playlist verification at the same time) and returns once both jobs settle.
 Every request has its own abort deadline, so a slow CDN costs only that request.
 Verification is bounded, never skipped: everything returned has still passed the decoy
-check. Measured with `npm run test:sources`: 0.9-2.1s per title.
+check. Measured with `npm run test:nuvio`: 0.9-2.1s per title.
 
 ## Run the addon server (Stremio)
 
@@ -153,9 +153,9 @@ Then register it in `manifest.json`:
 Check it locally before pushing (Node 18+, same contract the app uses):
 
 ```bash
-node scripts/source-selftest.cjs           # all enabled scrapers
-node scripts/source-selftest.cjs mysite    # just one
-npm run test:sources
+node scripts/nuvio-selftest.cjs            # all enabled scrapers
+node scripts/nuvio-selftest.cjs mysite     # just one
+npm run test:nuvio
 ```
 
 ### as an addon-server provider
@@ -170,7 +170,7 @@ Manifest, timeouts, dedupe, ranking, proxy and config page come for free.
 manifest.json                 local-scraper registry (paste its raw URL in the app)
 providers/novahd.js           ← local scraper: CommonJS, fetch-only, no deps
 providers/package.json        "type":"commonjs" so Node can require it (root pkg is ESM)
-scripts/source-selftest.cjs   runs providers/*.js the way the app does
+scripts/nuvio-selftest.cjs    runs providers/*.js the way the app does
 scripts/selftest.js           runs the HTTP addon end-to-end
 src/                          the Stremio-protocol addon server
   index.js server.js config.js registry.js log.js version.js env.js

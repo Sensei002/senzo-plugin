@@ -4,9 +4,9 @@
  * The app runs these files inside its own JS engine; this script runs the same
  * files in plain Node so a provider change can be checked before pushing.
  *
- *   node scripts/source-selftest.cjs                # all enabled scrapers, movie + episode
- *   node scripts/source-selftest.cjs novahd         # one scraper
- *   node scripts/source-selftest.cjs --load         # parse + export check, no network
+ *   node scripts/nuvio-selftest.cjs                 # all enabled scrapers, movie + episode
+ *   node scripts/nuvio-selftest.cjs novahd          # one scraper
+ *   node scripts/nuvio-selftest.cjs --load          # parse + export check, no network
  */
 'use strict';
 

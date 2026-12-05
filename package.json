@@ -12,7 +12,7 @@
     "dev": "node --watch src/index.js",
     "selftest": "node scripts/selftest.js",
     "manifest": "node scripts/print-manifest.js",
-    "test:sources": "node scripts/source-selftest.cjs",
+    "test:nuvio": "node scripts/nuvio-selftest.cjs",
     "test:addon": "node scripts/selftest.js"
   },
   "keywords": [
