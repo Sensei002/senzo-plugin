@@ -24,11 +24,15 @@
  * keeps the API's HLS entry: a slow phone connection must not hide the source
  * the browser would have played.
  *
- * Heron/Rive currently answer with an unencrypted HLS playlist whose "segments"
- * are JPEG stills. They parse as HLS but no video decoder can play them, so the
- * first segment's Content-Type is checked and image-only playlists are dropped.
- * Premium is AES-128 + fMP4 and is deliberately exempt from that check because
- * its encrypted segments are served as image/png.
+ * Heron/Rive answer with unencrypted HLS whose "segments" are JPEG stills, and
+ * Swift ships the same trick twice: its English/Hindi entries are real MPEG-TS
+ * served as image/jpeg, while its unlabelled entry is a 4-rung ladder
+ * (2160/1080/720/360) of PNG stills. Judging by Content-Type therefore did both
+ * wrong things at once - it dropped the two playable Swift rows and kept the
+ * ladder that plays nothing ("SW does not play"). inspectNow() now reads the
+ * first bytes (0x47 = MPEG-TS, 'ftyp' = fMP4, PNG/JPEG magic = still frame) and
+ * follows the top variant before trusting a master. Keyed playlists are never
+ * sniffed: premium is AES-128 and serves encrypted segments as image/png.
  *
  * WHY PREMIUM PLAYED MUTED: the premium master lists one video variant that
  * declares AUDIO="a", and eight #EXT-X-MEDIA:TYPE=AUDIO renditions (en, es,
@@ -149,16 +153,80 @@ function langsOf (text, type) {
  */
 var inspectCache = new Map(); // url -> {at, info}, avoids re-fetching the same token
 
-function inspectHls (url, headers, ms) {
+function inspectHls (url, headers, ms, noSniff) {
   var hit = inspectCache.get(url);
   if (hit && Date.now() - hit.at < 5 * 60 * 1000) return Promise.resolve(hit.info);
-  return inspectNow(url, headers, ms).then(function (info) {
+  return inspectNow(url, headers, ms, noSniff).then(function (info) {
     if (info) { inspectCache.set(url, { at: Date.now(), info: info }); if (inspectCache.size > 60) inspectCache.clear(); }
     return info;
   });
 }
 
-function inspectNow (url, headers, ms) {
+/** The container kind from the first bytes. The edge lies about Content-Type:
+ * Swift serves real MPEG-TS as image/jpeg to scare scrapers, so a header test
+ * drops a playable source, and its still-frame decoy would pass one. The other
+ * half of the joke is the decoy ladder, whose variants answer 200 "Forbidden":
+ * a lenient default turned that sentence into a playable-looking source, so
+ * anything that is not a media container is now reported as text. */
+function bytesKind (res) {
+  if (!res) return Promise.resolve('unknown');
+  if (typeof res.arrayBuffer !== 'function') {
+    var ct = String((res.headers && res.headers.get('content-type')) || '').toLowerCase();
+    if (/^image\//.test(ct)) return Promise.resolve('image');
+    return Promise.resolve(/^text\/|html|json/.test(ct) ? 'garbage' : 'video');
+  }
+  return res.arrayBuffer().then(function (buf) {
+    var b = new Uint8Array(buf || 0), n = b.length, text = true, i;
+    if (!n) return 'unknown';
+    if (b[0] === 0x47 && b[1] === 0x49 && b[2] === 0x46) return 'image';              // GIF
+    if (b[0] === 0x47 && (n < 189 || b[188] === 0x47)) return 'video';                // MPEG-TS
+    if (b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) return 'image'; // PNG
+    if (b[0] === 0xff && b[1] === 0xd8) return 'image';                               // JPEG
+    if (n > 11 && b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50) return 'image'; // WEBP
+    if (n > 11 && b[4] === 0x66 && b[5] === 0x74 && b[6] === 0x79 && b[7] === 0x70) return 'video';   // fMP4
+    if (n > 11 && b[4] === 0x73 && b[5] === 0x74 && b[6] === 0x79 && b[7] === 0x70) return 'video';   // fMP4 styp
+    if (b[0] === 0x1a && b[1] === 0x45 && b[2] === 0xdf && b[3] === 0xa3) return 'video';             // webm
+    for (i = 0; i < n && i < 64; i++) {
+      if (b[i] !== 9 && b[i] !== 10 && b[i] !== 13 && (b[i] < 32 || b[i] > 126)) { text = false; break; }
+    }
+    return text ? 'garbage' : 'unknown';
+  }, function () { return 'unknown'; });
+}
+
+function firstRefOf (text, baseUrl) {
+  var lines = String(text || '').split('\n');
+  for (var i = 0; i < lines.length; i++) {
+    var l = lines[i].trim();
+    // A ref is a URI, not a sentence: the decoy ladder answers plain text.
+    if (l && l.charAt(0) !== '#' && /^(https?:\/\/|\/)/i.test(l)) return absolute(l, baseUrl);
+  }
+  return '';
+}
+
+/** One playlist's first segment, judged by 512 bytes instead of a header. */
+function sniffSegment (url, headers, ms) {
+  var h = Object.assign({}, headers || {}, { Range: 'bytes=0-511' });
+  return timedFetch(url, { headers: h }, ms || 2000).then(function (res) {
+    if (!res || !res.ok) return 'unknown';
+    return bytesKind(res);
+  }, function () { return 'unknown'; });
+}
+
+/** A master's variants can be stills too: follow the top one before trusting it. */
+function sniffLadder (variantUrl, headers, ms) {
+  var h = Object.assign({}, headers || {}, { Range: 'bytes=0-4095' });
+  return timedFetch(variantUrl, { headers: h }, ms || 2000).then(function (res) {
+    if (!res || !res.ok) return 'unknown';
+    return res.text();
+  }, function () { return ''; }).then(function (txt) {
+    if (!txt) return 'unknown';
+    if (/#EXT-X-KEY:/.test(txt)) return 'video';
+    var ref = firstRefOf(txt, variantUrl);
+    return ref ? sniffSegment(ref, headers, ms) : 'garbage';
+  });
+}
+
+function inspectNow (url, headers, ms, noSniff) {
   // a 64 KB prefix is enough to see the variant ladder / repeated card and
   // keeps a 900 KB premium master from eating the whole time budget
   var hdr = Object.assign({ 'User-Agent': UA, Range: 'bytes=0-65535' }, headers || {});
@@ -211,15 +279,35 @@ function inspectNow (url, headers, ms) {
         altAudio: audioLines.length > 0,
         audioCount: audioLines.length
       };
-      // An unencrypted media playlist whose first segment is an image is the
-      // Heron/Rive still-frame decoy, not a video. Premium uses AES-128 and
-      // serves its encrypted segments as image/png, so never sniff those.
-      if (variants.length || !refs.length || /#EXT-X-KEY:/.test(text)) return info;
-      return timedFetch(absolute(refs[0], url), { headers: hdr }, ms || 2000).then(function (seg) {
-        var ct = String((seg.headers && seg.headers.get('content-type')) || '').toLowerCase();
-        if (/^image\//.test(ct)) { info.image = true; }
+      // An unencrypted playlist whose first segment is a still image is the
+      // still-frame decoy, not a video - but the edge lies about Content-Type
+      // (Swift serves real MPEG-TS as image/jpeg, and its stills as image/png),
+      // so the bytes decide. A keyed playlist is never sniffed: premium is
+      // AES-128 and ships its encrypted segments as image/png by design.
+      if (noSniff || /#EXT-X-KEY:/.test(text)) return info;
+      // A master can be the decoy too: Swift's 2160/1080/720/360 ladder
+      // replays PNG stills, which is why that row parsed as HLS and played
+      // nothing. Follow the top variant before handing the ladder to a player.
+      if (variants.length) {
+        var top = variants[0];
+        for (var k = 1; k < variants.length; k++) {
+          if ((variants[k].height || 0) > (top.height || 0)) top = variants[k];
+        }
+        return sniffLadder(top.url, hdr, Math.max(Number(ms) || 0, 1600)).then(function (kind) {
+          if (kind === 'image') info.image = true;
+          // A ladder nobody could confirm is the decoy far more often than
+          // not: every real edge entry on this API is a plain media playlist.
+          // Fail closed here so 'Swift 1080P' cannot come back as 4 segs.
+          else if (kind !== 'video') info.ladderUnverified = true;
+          return info;
+        });
+      }
+      if (!refs.length) return info;
+      return sniffSegment(absolute(refs[0], url), hdr, ms).then(function (kind) {
+        if (kind === 'image') info.image = true;
+        else if (kind === 'garbage') info.garbage = true;
         return info;
-      }, function () { return info; });
+      });
     }, function (e) {
       console.error('[NovaHD] inspect failed: ' + (e && e.message));
       return null;
@@ -280,15 +368,21 @@ function subList (list) {
 }
 
 function normalizeLang (v) {
-  var s = String(v || '').toLowerCase();
+  var s = String(v || '').toLowerCase().trim();
   var t = [
     [/english|^en\b|multi/, 'en'], [/hindi|^hi\b/, 'hi'], [/tamil/, 'ta'], [/telugu/, 'te'],
+    [/kannada/, 'kn'], [/malayalam/, 'ml'], [/marathi/, 'mr'], [/punjabi/, 'pa'], [/gujarati/, 'gu'],
+    [/swahili/, 'sw'], [/urdu/, 'ur'], [/bengali/, 'bn'],
     [/spanish|espa|esla|^es/, 'es'], [/french|^fr/, 'fr'], [/german|^de/, 'de'], [/italian|^it/, 'it'],
     [/portuguese|^pt/, 'pt'], [/japanese|^ja|^jp/, 'ja'], [/korean|^ko/, 'ko'], [/chinese|^zh|^cn/, 'zh'],
-    [/turkish|^tr/, 'tr'], [/bengali|^bn/, 'bn'], [/arabic|^ar/, 'ar'], [/russian|^ru/, 'ru']
+    [/turkish|^tr/, 'tr'], [/arabic|^ar/, 'ar'], [/russian|^ru/, 'ru'], [/indonesian/, 'id'],
+    [/thai/, 'th'], [/vietnamese/, 'vi'], [/dutch/, 'nl'], [/polish/, 'pl'], [/ukrain/, 'uk']
   ];
   for (var i = 0; i < t.length; i++) if (t[i][0].test(s)) return t[i][1];
-  return s ? s.slice(0, 2) : '';
+  // A bare code ("hi", "kn", "sw") is a language. A word is not: the old
+  // two-letter slice turned the server name "Swift" into Swahili, so the row
+  // read [SW] and looked like a language nobody asked for.
+  return /^[a-z]{2,3}$/.test(s) ? (s === 'jp' ? 'ja' : s) : '';
 }
 
 /**
@@ -330,7 +424,7 @@ function getStreams (tmdbId, mediaType, season, episode) {
   }
 
   function pushServer (source, url, info) {
-    var lang = normalizeLang(source.language || source.name);
+    var lang = normalizeLang(source.language) || normalizeLang(source.name);
     var quality = mapQuality(source.quality || (info && info.height) || source.name) || 'auto';
     add({
       name: PROVIDER + ' · ' + (source.provider || 'Nova') + (quality === 'auto' ? '' : ' ' + quality.toUpperCase()) + (lang && lang !== 'en' ? ' [' + lang.toUpperCase() + ']' : ''),
@@ -360,7 +454,7 @@ function getStreams (tmdbId, mediaType, season, episode) {
         return null;
       }
       var mins = prem.runtimeSec ? Math.round(prem.runtimeSec / 60) + ' min' : '';
-      return inspectHls(prem.manifestUrl, apiHeaders(referer), 900).then(function (master) {
+      return inspectHls(prem.manifestUrl, apiHeaders(referer), 900, true).then(function (master) {
         if (master && master.failed) {
           console.error('[NovaHD] premium manifest refused with HTTP ' + master.status + ' - skipped');
           return;
@@ -463,8 +557,16 @@ function getStreams (tmdbId, mediaType, season, episode) {
             console.error('[NovaHD] ' + item.source.provider + ' is an image-only decoy - skipped');
             return;
           }
+          if (info.garbage) {
+            console.error('[NovaHD] ' + item.source.provider + ': segment is not video - skipped');
+            return;
+          }
           if (info.placeholder || info.distinct < MIN_DISTINCT) {
             console.error('[NovaHD] ' + item.source.provider + ' is the placeholder card - skipped');
+            return;
+          }
+          if (info.ladderUnverified) {
+            console.error('[NovaHD] ' + item.source.provider + ': ladder unverified - skipped');
             return;
           }
           pushServer(item.source, item.url, info);

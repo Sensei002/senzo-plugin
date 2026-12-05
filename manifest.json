@@ -1,14 +1,14 @@
 {
   "name": "Senzo Plugin",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "Direct movie, TV and anime sources for Senzo. Sources that stopped returning streams upstream have been removed; point the app at this file's raw URL.",
   "repo": "https://github.com/Sensei002/senzo-plugin",
   "scrapers": [
     {
       "id": "novahd",
       "name": "NovaHD",
-      "description": "NovaHD real HLS: POST /api/play/premium master (multi-audio + subtitles) plus the /api/sources server list (Swift/Heron/Rive). Uses an RFC 4122 visitor id on every runtime (QuickJS included), never routes HLS through the broken desktop proxy, drops the external browser fallback, skips an unverifiable Swift token, removes image-only Heron/Rive decoys, and returns the premium master instead of a video-only variant so the audio renditions are actually reachable, sends the HEVC/AVC levels the server needs to build the HD ladder (a bare request is answered with 480p), and releases the list as soon as premium answers instead of waiting on the slow edge fan-out.",
-      "version": "1.1.8",
+      "description": "NovaHD real HLS: POST /api/play/premium master (multi-audio + subtitles) plus the /api/sources server list (Swift/Heron/Rive). Uses an RFC 4122 visitor id on every runtime (QuickJS included), never routes HLS through the broken desktop proxy, drops the external browser fallback, judges each playlist by the first segment's magic bytes instead of its Content-Type (the edge serves real MPEG-TS as image/jpeg, which used to hide Swift's playable English/Hindi rows), follows the top variant of a master so Swift's PNG-still 4-rung ladder is dropped instead of offered as a dead row, and returns the premium master instead of a video-only variant so the audio renditions are actually reachable, sends the HEVC/AVC levels the server needs to build the HD ladder (a bare request is answered with 480p), and releases the list as soon as premium answers instead of waiting on the slow edge fan-out.",
+      "version": "1.1.9",
       "author": "Sensei002",
       "supportedTypes": [
         "movie",

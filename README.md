@@ -201,6 +201,14 @@ proxy and Stremio stream objects, `providers/*` return the plain shape the app e
   playlist is checked with `inspectHls()` (unique segment count + summed duration) before it
   is returned, so a decoy is dropped. A check that cannot finish — a slow phone connection,
   for example — keeps the entry instead of hiding a source the browser would play.
+* **"the Swift row does not play"** — `Swift` is two different things behind one name. The
+  English/Hindi entries are real MPEG-TS served as `image/jpeg`, while the unlabelled entry
+  is a 4-rung ladder (2160/1080/720/360) whose segments are PNG stills. A `Content-Type`
+  test therefore did both wrong things at once: it dropped the two playable rows and kept
+  the one that plays nothing. `inspectHls()` now reads the first bytes (`0x47 0x40` =
+  MPEG-TS, `ftyp`/`styp` = fMP4, PNG/JPEG magic = a still, plain text = the ladder's
+  `Forbidden` answer) and follows the top variant before trusting a master, so the dead row
+  is gone and Swift's dubs play.
 * Nova's real tokens are visitor/IP-pinned, so those streams are published with
   `User-Agent` + `Referer`. On the addon server that also routes them through `/proxy`
   (which keeps the minting egress IP and rewrites nested segment URIs with fresh signatures);
