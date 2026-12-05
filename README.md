@@ -37,7 +37,7 @@ returned by `onSettings()`), so behaviour is tunable without editing code:
 
 | scraper | keys |
 |---|---|
-| `novahd` | `maxServers`, `maxQualities`, `verify`, `returnWatchPage` |
+| `novahd` | `maxServers`, `maxQualities`, `verify` |
 
 ### Why there is a time budget
 

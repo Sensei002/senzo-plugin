@@ -10,7 +10,9 @@
  * Nova fingerprints the requesting client. Sending the headers a WebView XHR
  * sends - Sec-Fetch-Site/Mode/Dest, Origin, Referer, x-nova-visitor - flips the
  * same endpoint to the real list (Swift/Heron/Rive, 400-800 *distinct* segment
- * URIs, subtitles included, playable with no special headers):
+ * URIs, subtitles included, playable with no special headers). The visitor
+ * value MUST look like an RFC 4122 UUID: non-UUID values get the Falcon decoy.
+ * QuickJS (Android) has no crypto.randomUUID, so build one from random bytes.
  *
  *   GET  /api/sources?type=movie|show&tmdbId=&season=&episode=  [verified form]
  *   GET  /api/sources/dub?ref=&type=&tmdbId=&season=&episode=   (dubbed refs)
@@ -26,9 +28,26 @@
 
 var BASE = 'https://novahd.cc';
 var UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
-var VISITOR = (typeof crypto !== 'undefined' && crypto.randomUUID)
-  ? crypto.randomUUID()
-  : 'senzo-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
+function makeVisitor () {
+  var c = (typeof crypto !== 'undefined') ? crypto : null;
+  if (c && typeof c.randomUUID === 'function') {
+    try { return c.randomUUID(); } catch (e) {}
+  }
+  var bytes = new Uint8Array(16), i;
+  if (c && typeof c.getRandomValues === 'function') {
+    try { c.getRandomValues(bytes); } catch (e) { c = null; }
+  }
+  if (!c || typeof c.getRandomValues !== 'function') {
+    for (i = 0; i < 16; i++) bytes[i] = Math.floor(Math.random() * 256);
+  }
+  bytes[6] = (bytes[6] & 0x0f) | 0x40; // version 4
+  bytes[8] = (bytes[8] & 0x3f) | 0x80; // RFC 4122 variant
+  var hex = '';
+  for (i = 0; i < 16; i++) hex += (bytes[i] < 16 ? '0' : '') + bytes[i].toString(16);
+  return hex.slice(0, 8) + '-' + hex.slice(8, 12) + '-' + hex.slice(12, 16) +
+    '-' + hex.slice(16, 20) + '-' + hex.slice(20);
+}
+var VISITOR = makeVisitor();
 // real VOD => hundreds of distinct URIs / hours of duration; the card repeats
 // one short segment (the classic shape is 100 x 6s = exactly 600s)
 var MIN_DISTINCT = 4;
@@ -257,9 +276,11 @@ function getStreams (tmdbId, mediaType, season, episode) {
       quality: quality,
       language: lang,
       format: 'hls',
-      // tokens are visitor/IP pinned -> present UA+Referer so playback stays
-      // on the host that minted them
-      headers: { 'User-Agent': UA, Referer: BASE + '/' },
+      // Do NOT attach request headers to the media URL. SENZO's desktop
+      // streaming proxy turns any non-empty header map into a /proxy/... URL,
+      // and its path extractor decodes the embedded https:// origin before the
+      // proxy parses it (400 Invalid target URL). The signed Nova URLs are
+      // IP-pinned and need no UA/Referer, so play them directly.
       provider: PROVIDER
     }, url);
   }
@@ -293,7 +314,6 @@ function getStreams (tmdbId, mediaType, season, episode) {
             url: prem.manifestUrl,
             quality: 'auto',
             format: 'hls',
-            headers: { 'User-Agent': UA, Referer: BASE + '/' },
             provider: PROVIDER
           }, prem.manifestUrl);
           return;
@@ -311,7 +331,6 @@ function getStreams (tmdbId, mediaType, season, episode) {
             url: v.url,
             quality: quality,
             format: 'hls',
-            headers: { 'User-Agent': UA, Referer: BASE + '/' },
             provider: PROVIDER
           }, v.url);
         });
@@ -344,6 +363,13 @@ function getStreams (tmdbId, mediaType, season, episode) {
             return;
           }
           if (!info) {
+            // Swift often answers 403 from its edge token. Keeping an
+            // unverified Swift row is what produced "SW does not play"; drop
+            // it, but still keep slow/unknown providers for a second chance.
+            if (/swift/i.test(String(item.source.provider || ''))) {
+              console.error('[NovaHD] Swift: unverified - skipped');
+              return;
+            }
             console.error('[NovaHD] ' + item.source.provider + ': unverified, kept');
             pushServer(item.source, item.url, null);
             return;
@@ -360,19 +386,10 @@ function getStreams (tmdbId, mediaType, season, episode) {
 
   var jobs = [premiumJob(), sourcesJob()];
   return Promise.allSettled(jobs).then(function () {
-    var streams = out.slice();
-    if (!streams.length && settings.returnWatchPage !== false) {
-      return [{
-        name: PROVIDER + ' · web player',
-        title: 'NovaHD watch page (browser)',
-        url: watchPage(kind, tmdbId, season, episode),
-        quality: 'auto',
-        headers: { 'User-Agent': UA },
-        provider: PROVIDER,
-        external: true
-      }];
-    }
-    return streams;
+    // Never hand a watch page to the player: SENZO would either open the
+    // external browser (ads, redirects) or try to decode HTML as video. If the
+    // direct HLS endpoints gave us nothing, return an empty source list.
+    return out.slice();
   }).catch(function (error) {
     console.error('[NovaHD] ' + ((error && error.message) || error));
     return out.slice();
@@ -414,11 +431,6 @@ module.exports = {
       {
         type: 'switch', key: 'verify', label: 'Re-verify each playlist',
         description: 'Fetch every playlist once to be sure it is not the "video unavailable" placeholder card. Turn off for faster results.',
-        defaultValue: true
-      },
-      {
-        type: 'switch', key: 'returnWatchPage', label: 'Fallback to the web player',
-        description: 'If nothing verified is found, return the NovaHD watch page instead of nothing.',
         defaultValue: true
       }
     ];
