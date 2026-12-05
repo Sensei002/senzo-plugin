@@ -1,14 +1,12 @@
 # senzo-plugin
 
-Three streaming sites as scrapers for **Nuvio / Senzo / Stremio**, in the same shape as
+**NovaHD** as a scraper for **Nuvio / Senzo / Stremio**, in the same shape as
 [All-in-One-Nuvio](https://github.com/NuvioPlugin/All-in-One-Nuvio): a root `manifest.json`
 that lists scrapers, plus one self-contained `providers/<id>.js` file per website.
 
 | id | site | movie | tv | direct media |
 |---|---|---|---|---|
 | `novahd` | https://novahd.cc | ✅ | ✅ | ✅ real HLS (`/api/play/premium` + `/api/sources`: Swift/Heron/Rive, multi-audio + subs) |
-| `flexplay` | https://www.1flex.org | ✅ | ✅ | ⚠ mostly player pages (their players build the URL client-side) |
-| `hollymoviehd` | https://hollymoviehd.cc | ✅ | – | ⚠ needs Cloudflare cookies in scraper settings |
 
 Two ways to use this repo:
 
@@ -25,10 +23,8 @@ Two ways to use this repo:
    ```
 3. Hit **Refresh** on the Plugins page (the app caches the repository manifest), then press
    **Test** on each source.
-4. All three sources ship **enabled**. `HollyMovieHD` still returns nothing until you paste a
-   Cloudflare session into its settings (tap the source → *Configure*): the site answers
-   plain requests with a "Just a moment" interstitial, and an empty result beats a broken
-   stream.
+4. NovaHD ships **enabled** and needs no settings: it talks to the site's own JSON API, so
+   there is no page to parse and no Cloudflare wall to get past.
 
 Nothing to host: each `providers/*.js` is plain CommonJS using only the global `fetch`, and
 Nuvio runs it in-app. Add/remove sites by editing `manifest.json` + dropping a file in
@@ -42,25 +38,21 @@ returned by `onSettings()`), so behaviour is tunable without editing code:
 | scraper | keys |
 |---|---|
 | `novahd` | `maxServers`, `maxQualities`, `verify`, `returnWatchPage` |
-| `flexplay` | `timeoutMs` (default 2500), `serverFilter` (`MAIN_1,VIDUKI,…` order/pin), `maxServers`, `resolveTimeout`, `keepPlayerPages` |
-| `hollymoviehd` | `cookies`, `userAgent` (Cloudflare session), `tmdbApiKey`, `websiteFallback` |
 
 ### Why there is a time budget
 
 The Plugins page calls `getStreams()` and prints **Timed out** when a scraper is still
-waiting a few seconds later. Both scrapers therefore fan every request out in parallel
-(NovaHD: `premium` + `sources` + playlist verification at the same time; 1Flex: all embed
-pages at once). 1Flex answers with whatever verified before `timeoutMs`, exiting early
-once a few good streams are in. NovaHD returns once both jobs settle; every request has
-its own abort deadline, so a slow CDN costs only that request. Verification is bounded,
-never skipped: everything returned has still passed the decoy check. Measured with
-`npm run test:nuvio`: NovaHD 0.5-2s, 1Flex 1.2-1.9s.
+waiting a few seconds later. NovaHD therefore fans every request out in parallel (`premium`
++ `sources` + playlist verification at the same time) and returns once both jobs settle.
+Every request has its own abort deadline, so a slow CDN costs only that request.
+Verification is bounded, never skipped: everything returned has still passed the decoy
+check. Measured with `npm run test:nuvio`: 0.9-2.1s per title.
 
 ## Run the addon server (Stremio)
 
-Same three providers, exposed as a real HTTP addon (Stremio/Nuvio/Senzo URL install), with
+The same NovaHD scraper, exposed as a real HTTP addon (Stremio/Nuvio/Senzo URL install), with
 extra machinery a local scraper can't have: catalogs, quality ranking/dedupe, timeouts, cache
-and a signed HLS proxy that attaches the `Referer`/`Origin` some hosts demand.
+and a signed HLS proxy that attaches the `Referer`/`Origin` that NovaHD's CDN demands.
 
 ```bash
 cd senzo-plugin
@@ -83,7 +75,7 @@ npm run selftest        # hits every endpoint and plays one segment through /pro
 
 | key | default | meaning |
 |---|---|---|
-| `providers` | `novahd,hollymoviehd,flexplay` | comma list, order = priority |
+| `providers` | `novahd` | comma list, order = priority |
 | `quality` | `all` | `4k` / `1080p` / `720p` … filter |
 | `maxstreams` | `12` | hard cap per response |
 | `proxy` | `auto` | `auto` = only streams needing headers, `on` = all, `off` = never |
@@ -158,26 +150,21 @@ npm run test:nuvio
 ### as an addon-server provider
 
 Add `src/providers/mysite.js` exporting `{ id, info(), getStreams(type, ids, opts, cfg), ping() }`
-and list the id in `src/registry.js` + `PROVIDERS` in `.env`. Manifest, timeouts, dedupe,
-ranking, proxy and config page come for free. If the site only hands out *embeds*, add a rule
-to `src/lib/rules.js` (`build(pageUrl, html)` returning candidate media URLs + the `Referer`
-the host demands) instead of writing a provider: `src/lib/embeds.js` walks the hops, verifies
-each candidate with a ranged GET and only then publishes it.
+and list the id in `src/config.js` (`PROVIDER_IDS` / `PROVIDER_LABELS`) and `src/registry.js`.
+Manifest, timeouts, dedupe, ranking, proxy and config page come for free.
 
 ## Layout
 
 ```
 manifest.json                 Nuvio/Senzo local-scraper registry (paste its raw URL in the app)
-providers/novahd.js           ← local scrapers: CommonJS, fetch-only, no deps
-providers/flexplay.js
-providers/hollymoviehd.js
-providers/package.json        "type":"commonjs" so Node can require them (root pkg is ESM)
+providers/novahd.js           ← local scraper: CommonJS, fetch-only, no deps
+providers/package.json        "type":"commonjs" so Node can require it (root pkg is ESM)
 scripts/nuvio-selftest.cjs    runs providers/*.js the way the app does
 scripts/selftest.js           runs the HTTP addon end-to-end
 src/                          the Stremio-protocol addon server
-  index.js server.js config.js registry.js log.js version.js
-  providers/ novahd.js hollymoviehd.js flexplay.js   (server-side variants, with catalogs)
-  lib/ http ids cache playlist embeds rules streams sign cfsolver
+  index.js server.js config.js registry.js log.js version.js env.js
+  providers/novahd.js         (server-side variant, with catalogs)
+  lib/ http ids cache playlist streams sign
   routes/ proxy.js configure.js
 ```
 
@@ -193,21 +180,13 @@ proxy and Stremio stream objects, `providers/*` return the plain shape Nuvio exp
   (`x-nova-visitor: <uuid>`, `Sec-Fetch-Site/Mode/Dest`, same-origin `Origin`/`Referer`),
   which yields the real list (`Swift` / `Heron` / `Rive`: 400-900 **distinct** segments,
   multiple bitrates, multi-language audio, subtitle renditions). On top of that every
-  playlist is verified with `inspectHls()` (unique segment count + summed duration) before it
-  is returned, so a decoy can never reach playback again.
+  playlist is checked with `inspectHls()` (unique segment count + summed duration) before it
+  is returned, so a decoy is dropped. A check that cannot finish — a slow phone connection,
+  for example — keeps the entry instead of hiding a source the browser would play.
 * Nova's real tokens are visitor/IP-pinned, so those streams are published with
   `User-Agent` + `Referer`. On the addon server that also routes them through `/proxy`
   (which keeps the minting egress IP and rewrites nested segment URIs with fresh signatures);
   Stremio desktop/web additionally gets `behaviorHints.proxyHeaders`.
-* **HollyMovieHD** and its embed hosts answer plain requests with a "Just a moment"
-  interstitial, so direct `.m3u8` extraction needs a browser-cleared session: scraper
-  settings `cookies` + `userAgent` for the local scraper, or
-  `HOLLYMOVIEHD_COOKIES`/`HOLLYMOVIEHD_UA` / `HOLLYMOVIEHD_SOLVER` (FlareSolverr) on the
-  server. Without them the scraper returns nothing rather than a broken stream.
-* **1Flex**'s player hosts (vidlink.pro, viduki, vidy, vidfast, vidrock, vidzee) assemble the
-  media URL client-side (vidlink signs it in wasm), so the honest default is the player/watch
-  page with the right `Referer`. Anything that does resolve to `.m3u8`/`.mp4` is returned
-  first; `keepPlayerPages:false` (or `external=false` on the server) hides the page entries.
 
 ## Legal
 

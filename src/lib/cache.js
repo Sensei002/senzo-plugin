@@ -71,10 +71,9 @@ class TtlCache {
 
 export const streamCache = new TtlCache({ max: 1500, ttl: 6 * 60 * 60 * 1000 })
 export const idCache = new TtlCache({ max: 4000, ttl: 7 * 24 * 60 * 60 * 1000 })
-export const embedCache = new TtlCache({ max: 900, ttl: 30 * 60 * 1000 })
 
 setInterval(() => {
-  const removed = streamCache.prune() + idCache.prune() + embedCache.prune()
+  const removed = streamCache.prune() + idCache.prune()
   if (removed > 50) log.debug('pruned', removed, 'entries', JSON.stringify(streamCache.stats))
 }, 5 * 60 * 1000).unref?.()
 

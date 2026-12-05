@@ -5,8 +5,8 @@
 //   "tt0468569:2:5"              -> series, season 2 / episode 5
 //   "tmdb:1396" / "tmdbid:1396"  -> used by TMDB-driven catalogs
 //   "kitsu:3426"                 -> anime
-// Our scrapers speak TMDB (NovaHD / 1Flex) or IMDb (HollyMovieHD), so everything
-// is normalized into { imdb, tmdb, season, episode, name, year }.
+// NovaHD speaks TMDB and catalog ids are usually IMDb, so everything is
+// normalized into { imdb, tmdb, season, episode, name, year }.
 import { getJson } from './http.js'
 import { idCache } from './cache.js'
 import { env } from '../config.js'

@@ -105,7 +105,7 @@ export function applyProxy (streams, cfg, baseURL) {
   return streams
 }
 
-const PROVIDER_LABELS = { novahd: 'NovaHD', hollymoviehd: 'HollyMovieHD', flexplay: '1Flex' }
+const PROVIDER_LABELS = { novahd: 'NovaHD' }
 export function label (provider) {
   return PROVIDER_LABELS[provider] || provider
 }

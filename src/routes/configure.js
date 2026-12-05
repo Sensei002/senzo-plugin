@@ -27,9 +27,7 @@ function providerCards () {
 }
 
 const HINTS = {
-  novahd: 'direct HLS + subtitles from the site JSON API - best hit-rate, no config needed',
-  hollymoviehd: 'Cloudflare site: without cookies/FlareSolverr it only yields "open in browser" links; with them it returns GoodStream/Hydrax media URLs',
-  flexplay: '1flex.org metadata + their player-server list (viduki, vidlink, vidfast, vidy, vidrock, vidzee); mostly links to the web players'
+  novahd: 'direct HLS + subtitles from the site JSON API - no config needed'
 }
 
 export function configurePage (req) {
@@ -90,16 +88,6 @@ export function configurePage (req) {
       </label>
     </div>
   </fieldset>
-  <fieldset><legend>HollyMovieHD - Cloudflare session (optional)</legend>
-    <label class="row">Cookies from the browser (needs at least <code>cf_clearance</code>)
-      <textarea name="hollycookies" placeholder="cf_clearance=...; PHPSESSID=..."></textarea>
-    </label>
-    <label class="row">User agent that was used when those cookies were issued
-      <input type="text" name="hollyua" placeholder="Mozilla/5.0 ... Chrome/126 ... Safari/537.36">
-    </label>
-    <small>Cookies are embedded in your personal addon URL - treat it like a password. Prefer the env
-      variables from <code>.env.example</code> if you share this addon.</small>
-  </fieldset>
   <div class="btns">
     <a class="btn" id="install" href="#">Install to Stremio / Nuvio / Senzo</a>
     <button class="ghost" id="copy">Copy URL</button>
@@ -120,8 +108,6 @@ function build () {
     const v = f.elements[k].value;
     if (v && v !== defaults[k]) p.set(k, v);
   }
-  const ck = f.elements.hollycookies.value.trim(); if (ck) p.set('hollycookies', ck);
-  const ua = f.elements.hollyua.value.trim(); if (ua) p.set('hollyua', ua);
   const qs = p.toString();
   // url-safe base64 (no +, / or = so the path segment survives any transport)
   const seg = btoa(qs).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');

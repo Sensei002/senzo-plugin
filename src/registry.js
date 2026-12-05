@@ -3,12 +3,10 @@
 import { logger } from './log.js'
 import { env } from './config.js'
 import * as novahd from './providers/novahd.js'
-import * as hollymoviehd from './providers/hollymoviehd.js'
-import * as flexplay from './providers/flexplay.js'
 
 const log = logger('registry')
 
-const REGISTRY = new Map(Object.entries({ novahd, hollymoviehd, flexplay }))
+const REGISTRY = new Map(Object.entries({ novahd }))
 
 /** Wrap a provider call so a slow/broken site never sinks the whole response. */
 function withTimeout (promise, ms, label) {
@@ -39,7 +37,9 @@ export function moduleFor (providerId) {
 }
 
 export function supports (providerId, type) {
-  const info = REGISTRY.get(providerId)?.info?.()
+  const mod = REGISTRY.get(providerId)
+  if (!mod) return false
+  const info = mod.info?.()
   return !info?.supports || info.supports.includes(type)
 }
 

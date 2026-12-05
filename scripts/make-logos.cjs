@@ -86,9 +86,7 @@ function tile (letter, rgb) {
 }
 
 const LOGOS = [
-  { id: 'novahd', letter: 'N', rgb: [124, 58, 237] },
-  { id: 'flexplay', letter: '1', rgb: [14, 165, 233] },
-  { id: 'hollymoviehd', letter: 'H', rgb: [245, 158, 11] }
+  { id: 'novahd', letter: 'N', rgb: [124, 58, 237] }
 ]
 
 const out = path.join(__dirname, '..', 'assets')

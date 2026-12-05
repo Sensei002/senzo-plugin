@@ -10,7 +10,7 @@ COPY . .
 
 # addon port + optional tuning. See .env.example for every switch.
 ENV PORT=7000 \
-    PROVIDERS=novahd,hollymoviehd,flexplay \
+    PROVIDERS=novahd \
     USE_PROXY=auto \
     EXTERNAL_URLS=true
 

@@ -1,6 +1,6 @@
 // HTTP server assembly: express + Stremio addon-protocol routes + /configure + /proxy.
 import express from 'express'
-import { buildConfig, describeConfig, env, PROVIDER_IDS, warnIfStale } from './config.js'
+import { buildConfig, describeConfig, env, PROVIDER_IDS } from './config.js'
 import { logger, setLogLevel } from './log.js'
 import { getStreamsFor, catalogsFor, list as providerList, health, moduleFor } from './registry.js'
 import { resolveIds } from './lib/ids.js'
@@ -15,8 +15,8 @@ const BASE_MANIFEST = {
   id: 'community.senzo-plugin',
   version,
   name: 'Senzo Plugin',
-  description: 'Direct movie & TV streams scraped from NovaHD, HollyMovieHD and 1Flex. ' +
-    'Install in Stremio, Nuvio or Senzo: one addon, three scraper providers.',
+  description: 'Direct movie & TV HLS streams scraped from NovaHD, with multi-audio and subtitles. ' +
+    'Install in Stremio, Nuvio or Senzo.',
   transportInterface: 'http',
   resources: ['catalog', 'stream'],
   types: ['movie', 'series'],
@@ -27,7 +27,7 @@ const BASE_MANIFEST = {
 /**
  * Config can arrive three ways; later wins:
  *   /manifest.json?providers=nova  (query)
- *   /providers=nova,holly/manifest.json  (raw path segment)
+ *   /providers=novahd/manifest.json  (raw path segment)
  *   /<base64 of "providers=nova,holly">/manifest.json  (what /configure emits)
  */
 function decodeConfigSegment (segment) {
@@ -191,7 +191,6 @@ function debugStream (cfg, ids, base) {
 export function start () {
   // .env is already loaded by ./env.js (imported first from index.js).
   setLogLevel(process.env.LOG_LEVEL)
-  warnIfStale(buildConfig({}))
   const boot = logger('boot')
   const server = createApp().listen(env.port, () => {
     const base = env.publicUrl || `http://127.0.0.1:${env.port}`

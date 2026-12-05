@@ -1,15 +1,9 @@
 // Runtime configuration: environment defaults, overridable per-request through
 // the query string of /manifest.json (that is how Stremio stores addon config).
-import { logger } from './log.js'
-
-const log = logger('config')
-
-export const PROVIDER_IDS = ['novahd', 'hollymoviehd', 'flexplay']
+export const PROVIDER_IDS = ['novahd']
 
 export const PROVIDER_LABELS = {
-  novahd: 'NovaHD',
-  hollymoviehd: 'HollyMovieHD',
-  flexplay: '1Flex'
+  novahd: 'NovaHD'
 }
 
 const num = (v, def) => {
@@ -45,7 +39,7 @@ function normalizeProviders (list) {
 export const env = {
   port: num(process.env.PORT, 7000),
   publicUrl: (process.env.PUBLIC_URL || '').replace(/\/+$/, ''),
-  providers: normalizeProviders(csv(process.env.PROVIDERS, 'novahd,hollymoviehd,flexplay')),
+  providers: normalizeProviders(csv(process.env.PROVIDERS, 'novahd')),
   maxStreams: num(process.env.MAX_STREAMS, 12),
   providerTimeout: num(process.env.PROVIDER_TIMEOUT, 9000),
   cacheTtl: {
@@ -56,35 +50,19 @@ export const env = {
   useProxy: (process.env.USE_PROXY || 'auto').toLowerCase(),
   externalUrls: bool(process.env.EXTERNAL_URLS, true),
   ua: process.env.UA || 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
-  // Global FlareSolverr, used for any Cloudflare-fronted embed host.
-  cfSolver: process.env.SENZO_CF_SOLVER || '',
   // Optional: TMDB v3 key (imdb->tmdb fallback) and filmot key (tmdb->imdb, used
   // by catalogs). The addon works without either.
   tmdbKey: process.env.TMDB_API_KEY || process.env.TMDB_KEY || '',
   idsKey: process.env.FILMOT_API_KEY || process.env.SENZO_IDS_KEY || '',
   novahd: {
     base: (process.env.NOVAHD_BASE || 'https://novahd.cc').replace(/\/+$/, '')
-  },
-  hollywood: {
-    base: (process.env.HOLLYMOVIEHD_BASE || 'https://hollymoviehd.cc').replace(/\/+$/, ''),
-    cookies: process.env.HOLLYMOVIEHD_COOKIES || '',
-    ua: process.env.HOLLYMOVIEHD_UA || process.env.UA || '',
-    solver: process.env.HOLLYMOVIEHD_SOLVER || process.env.SENZO_CF_SOLVER || '',
-    extraEmbeds: csv(process.env.HOLLYMOVIEHD_EMBEDS, '')
-  },
-  flexplay: {
-    base: (process.env.FLEXPLAY_BASE || 'https://www.1flex.org').replace(/\/+$/, ''),
-    api: (process.env.FLEXPLAY_API || 'https://db.1flex.org').replace(/\/+$/, ''),
-    embedApi: (process.env.FLEXPLAY_EMBED_API || 'https://api.viduki.net').replace(/\/+$/, ''),
-    cookies: process.env.FLEXPLAY_COOKIES || '',
-    token: process.env.FLEXPLAY_TOKEN || '1flex'
   }
 }
 
 /**
  * Merge per-request query config over the environment defaults.
  * Supported keys: providers, quality, maxstreams, proxy, external, timeout,
- * hollycookies, hollyua, novapasskey, debug
+ * novabase, tmdbkey, idkey, nocache, debug
  */
 export function buildConfig (query = {}) {
   const q = {}
@@ -104,11 +82,7 @@ export function buildConfig (query = {}) {
     debug: bool(q.debug, false)
   }
 
-  if (q.hollycookies) cfg.hollywood.cookies = decodeURIComponent(String(q.hollycookies))
-  if (q.hollyua) cfg.hollywood.ua = decodeURIComponent(String(q.hollyua))
-  if (q.hollybase) cfg.hollywood.base = String(q.hollybase).replace(/\/+$/, '')
   if (q.novabase) cfg.novahd.base = String(q.novabase).replace(/\/+$/, '')
-  if (q.flexbase) cfg.flexplay.base = String(q.flexbase).replace(/\/+$/, '')
   if (q.tmdbkey) cfg.tmdbKey = String(q.tmdbkey)
   if (q.idkey || q.filmotkey) cfg.idsKey = String(q.idkey || q.filmotkey)
 
@@ -128,11 +102,5 @@ export function describeConfig (cfg) {
     proxy: cfg.useProxy,
     idMode: cfg.idMode,
     external: cfg.externalUrls
-  }
-}
-
-export function warnIfStale (cfg) {
-  if (cfg.hollywood.cookies && !cfg.hollywood.ua) {
-    log.warn('HOLLYMOVIEHD_COOKIES set without HOLLYMOVIEHD_UA - cf_clearance is bound to the UA that minted it')
   }
 }

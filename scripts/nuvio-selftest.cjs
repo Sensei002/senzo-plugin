@@ -6,7 +6,6 @@
  *
  *   node scripts/nuvio-selftest.js                 # all enabled scrapers, movie + episode
  *   node scripts/nuvio-selftest.js novahd          # one scraper
- *   HOLLY_COOKIES="cf_clearance=..." node scripts/nuvio-selftest.js hollymoviehd
  */
 'use strict';
 
@@ -37,12 +36,8 @@ function isDirect(url) {
   return false;
 }
 
-function settingsFor(id) {
+function settingsFor() {
   const s = {};
-  if (id === 'hollymoviehd') {
-    if (process.env.HOLLY_COOKIES) s.cookies = process.env.HOLLY_COOKIES;
-    if (process.env.HOLLY_UA) s.userAgent = process.env.HOLLY_UA;
-  }
   if (process.env.TMDB_API_KEY) s.tmdbApiKey = process.env.TMDB_API_KEY;
   return s;
 }

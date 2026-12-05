@@ -76,7 +76,7 @@ async function run () {
  if (!/#EXTM3U/.test(text)) { failures++; console.log(' !! not a playlist') }
  else if (!pl.real) { failures++; console.log(' !! playlist looks like the "video unavailable" decoy (repeated/short)') }
  console.log(fmt('proxy playback'), r2.status, r2.headers.get('content-type'), `${text.length}b`, `segs=${pl.refs.length} distinct=${pl.distinct} dur=${pl.seconds}s variants=${pl.variants}`)
-      // Nova/1flex serve *relative* segment URIs, so resolve them against the
+      // Nova serves *relative* segment URIs, so resolve them against the
       // playlist URL before fetching (that is what a player does).
       const segLine = text.split('\n').map(l => l.trim()).find(l => l && !l.startsWith('#'))
       const seg = segLine ? new URL(segLine, target).href : null

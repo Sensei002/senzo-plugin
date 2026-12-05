@@ -1,13 +1,13 @@
 {
-  "name": "Senzo Plugin - All in One local scrapers",
+  "name": "Senzo Plugin - NovaHD local scraper",
   "version": "0.4.1",
-  "description": "NovaHD + HollyMovieHD + 1Flex as Nuvio / Senzo local scrapers. Point the app at this file's raw URL and enable what you want.",
+  "description": "NovaHD as a Nuvio / Senzo local scraper. Point the app at this file's raw URL.",
   "repo": "https://github.com/Sensei002/senzo-plugin",
   "scrapers": [
     {
       "id": "novahd",
       "name": "NovaHD",
-      "description": "NovaHD real HLS: POST /api/play/premium master (multi-audio + subtitles) plus the /api/sources server list (Swift/Heron/Rive). Playlists are checked when reachable (the 'video unavailable' decoy is dropped); an unreachable check no longer hides a real source.",
+      "description": "NovaHD real HLS: POST /api/play/premium master (multi-audio + subtitles) plus the /api/sources server list (Swift/Heron/Rive). Playlists are checked for the 'video unavailable' decoy when reachable; an unreachable check no longer hides a real source.",
       "version": "1.1.2",
       "author": "Sensei002",
       "supportedTypes": [
@@ -24,55 +24,6 @@
         "m3u8"
       ],
       "logo": "https://raw.githubusercontent.com/Sensei002/senzo-plugin/main/assets/novahd.png",
-      "contentLanguage": [
-        "en"
-      ]
-    },
-    {
-      "id": "flexplay",
-      "name": "1Flex",
-      "description": "1Flex server list (viduki/vidy/vidfast/vidlink/vidrock/vidzee), probed in parallel: direct media when the embed exposes it, otherwise the player page with the right Referer.",
-      "version": "1.1.0",
-      "author": "Sensei002",
-      "supportedTypes": [
-        "movie",
-        "tv"
-      ],
-      "filename": "providers/flexplay.js",
-      "enabled": true,
-      "hasSettings": true,
-      "resources": [
-        "stream"
-      ],
-      "formats": [
-        "m3u8",
-        "mp4"
-      ],
-      "logo": "https://raw.githubusercontent.com/Sensei002/senzo-plugin/main/assets/flexplay.png",
-      "contentLanguage": [
-        "en"
-      ]
-    },
-    {
-      "id": "hollymoviehd",
-      "name": "HollyMovieHD",
-      "description": "HollyMovieHD movies via the admin-ajax linkstream (goodstream/flashstream/hydrax). The site sits behind Cloudflare: add cookies + user-agent in Configure for direct streams, otherwise it returns nothing.",
-      "version": "1.1.0",
-      "author": "Sensei002",
-      "supportedTypes": [
-        "movie"
-      ],
-      "filename": "providers/hollymoviehd.js",
-      "enabled": true,
-      "hasSettings": true,
-      "resources": [
-        "stream"
-      ],
-      "formats": [
-        "m3u8",
-        "mp4"
-      ],
-      "logo": "https://raw.githubusercontent.com/Sensei002/senzo-plugin/main/assets/hollymoviehd.png",
       "contentLanguage": [
         "en"
       ]
