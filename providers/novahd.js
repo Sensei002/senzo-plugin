@@ -1,6 +1,6 @@
 /**
  * senzo :: NovaHD  (https://novahd.cc)
- * Nuvio / Senzo local scraper - CommonJS, no build step, global fetch only.
+ * Senzo local scraper - CommonJS, no build step, global fetch only.
  *
  * WHY THE LAST UPDATE BROKE: GET /api/sources without browser-ish fetch
  * markers answers {"provider":"Falcon"} with a PLACEHOLDER playlist: 100 copies

@@ -16,7 +16,7 @@ const BASE_MANIFEST = {
   version,
   name: 'Senzo Plugin',
   description: 'Direct movie & TV HLS streams scraped from NovaHD, with multi-audio and subtitles. ' +
-    'Install in Stremio, Nuvio or Senzo.',
+    'Install in Stremio or Senzo.',
   transportInterface: 'http',
   resources: ['catalog', 'stream'],
   types: ['movie', 'series'],

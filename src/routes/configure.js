@@ -66,7 +66,7 @@ export function configurePage (req) {
   @media (max-width: 640px) { .grid { grid-template-columns: 1fr } }
 </style></head><body>
 <h1>Senzo <span>Plugin</span></h1>
-<p class="lead">Pick the scrapers you want, then install. The same URL works in Stremio, Nuvio and Senzo.</p>
+<p class="lead">Pick the scrapers you want, then install. The same URL works in Stremio and Senzo.</p>
 <form id="f" onsubmit="return false">
   <fieldset><legend>Providers</legend>${providerCards()}</fieldset>
   <fieldset><legend>Behaviour</legend>
@@ -89,7 +89,7 @@ export function configurePage (req) {
     </div>
   </fieldset>
   <div class="btns">
-    <a class="btn" id="install" href="#">Install to Stremio / Nuvio / Senzo</a>
+    <a class="btn" id="install" href="#">Install to Stremio / Senzo</a>
     <button class="ghost" id="copy">Copy URL</button>
     <button class="ghost" id="reset">Reset</button>
   </div>
