@@ -173,7 +173,10 @@ export async function premium (kind, tmdb, opts, cfg) {
 export async function getStreams (type, ids, opts, cfg) {
   const kind = type === 'series' ? 'show' : 'movie'
   const tmdb = await resolveTmdb(type, ids, cfg)
-  if (!tmdb) return { streams: [] }
+  if (!tmdb) {
+    log.info('no TMDB id for', ids.imdb || ids.raw || '?', '- NovaHD speaks TMDB only')
+    return { streams: [] }
+  }
 
   const out = []
   let refused = null

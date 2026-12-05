@@ -70,7 +70,6 @@ class TtlCache {
 }
 
 export const streamCache = new TtlCache({ max: 1500, ttl: 6 * 60 * 60 * 1000 })
-export const catalogCache = new TtlCache({ max: 400, ttl: 60 * 60 * 1000 })
 export const idCache = new TtlCache({ max: 4000, ttl: 7 * 24 * 60 * 60 * 1000 })
 export const embedCache = new TtlCache({ max: 900, ttl: 30 * 60 * 1000 })
 

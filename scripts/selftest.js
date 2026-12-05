@@ -1,6 +1,6 @@
 // Quick smoke test: GET the addon's own endpoints and summarise the results.
-// Usage: node scripts/selftest.js [base-url]   (default http://127.0.0.1:7711)
-const base = process.argv[2] || process.env.SELFTEST_URL || 'http://127.0.0.1:7711'
+// Usage: node scripts/selftest.js [base-url]   (default http://127.0.0.1:7000)
+const base = process.argv[2] || process.env.SELFTEST_URL || 'http://127.0.0.1:7000'
 
 const CASES = [
   ['manifest', '/manifest.json'],

@@ -18,7 +18,9 @@ export const CINEMETA = ['https://v3-cinemeta.strem.io', 'https://cinemeta.strem
 export const FILMOT = ['https://www.filmot.io', 'https://filmot.com']
 export const TMDB_API = 'https://api.themoviedb.org/3'
 
-const ENTITLEMENT_HEADERS = { 'x-api-key': process.env.SENZO_IDS_KEY || '' }
+// Only send the entitlement header when there actually is a key.
+const IDS_KEY = process.env.SENZO_IDS_KEY || ''
+const ENTITLEMENT_HEADERS = IDS_KEY ? { 'x-api-key': IDS_KEY } : undefined
 
 /** Split "tt123:2:5" style ids into parts. */
 export function parseVideoId (rawId, type = 'movie') {
@@ -47,7 +49,7 @@ export function parseVideoId (rawId, type = 'movie') {
 }
 
 /** Cinemeta exposes `moviedb_id`, which is the TMDB id for movies *and* series. */
-async function cinemetaMeta (type, imdbId) {
+async function cinemetaFetch (type, imdbId) {
   for (const base of CINEMETA) {
     for (const t of (type === 'series' ? ['series', 'movie'] : ['movie', 'series'])) {
       try {
@@ -62,6 +64,17 @@ async function cinemetaMeta (type, imdbId) {
     }
   }
   return null
+}
+
+// Positive results only: a transient Cinemeta blip must not pin a title to
+// "no metadata" for the whole id TTL.
+async function cinemetaMeta (type, imdbId) {
+  const key = `cm:${type}:${imdbId}`
+  const hit = idCache.get(key)
+  if (hit !== undefined) return hit
+  const value = await cinemetaFetch(type, imdbId)
+  if (value) idCache.set(key, value, env.cacheTtl.ids)
+  return value
 }
 
 export async function tmdbFromImdb (imdbId) {

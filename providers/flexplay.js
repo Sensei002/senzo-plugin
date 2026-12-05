@@ -139,14 +139,12 @@ function decodeHops(text) {
     var raw = m[1];
     if (!/[A-Za-z0-9+/]{20,}/.test(raw)) continue;
     var decoded = '';
-    try { decoded = atob(raw.replace(/[-_]/g, '/')); } catch (e) { continue; }
+    try { decoded = atob(raw.replace(/-/g, '+').replace(/_/g, '/')); } catch (e) { continue; }
     if (/\.(m3u8|mp4)/i.test(decoded)) found.push(decoded);
     else if (/^https?:\/\//i.test(decoded)) found.push(decoded);
   }
   return found;
 }
-
-function streams() { return []; }
 
 /*
  * Same rule as the NovaHD scraper: fan the work out in parallel and answer

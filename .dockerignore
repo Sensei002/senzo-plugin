@@ -1,0 +1,15 @@
+# never ship these into an image: the local node_modules overwrites the
+# `npm ci --omit=dev` layer, and .env carries cookies / keys.
+node_modules
+.env
+.env.*
+!.env.example
+
+.git
+.github
+*.log
+.cache
+.tmp
+scrape
+dist
+.DS_Store

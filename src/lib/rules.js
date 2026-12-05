@@ -65,7 +65,8 @@ export const rules = {
     build: (u, html) => TS_FROM_HTML(html)
   },
   'vidy.st': { build: (u, html) => TS_FROM_HTML(html) },
-  'vidfast': { build: (u, html) => TS_FROM_HTML(html) },
+  'vidfast.pro': { build: (u, html) => TS_FROM_HTML(html) },
+  'vidfast.vc': { build: (u, html) => TS_FROM_HTML(html) },
   'vidrock.to': { build: (u, html) => TS_FROM_HTML(html) },
   'player.vidzee.wtf': { build: (u, html) => TS_FROM_HTML(html) }
 }

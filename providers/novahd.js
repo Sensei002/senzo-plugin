@@ -385,7 +385,7 @@ module.exports = {
       },
       {
         type: 'input', key: 'timeoutMs', label: 'Time budget (ms)',
-        description: 'Hard deadline for the whole scrape. Whatever verified by then is returned, so a slow CDN never makes the app time out. Default 3500.'
+        description: 'Hard deadline for the whole scrape. Whatever verified by then is returned, so a slow CDN never makes the app time out. Default 2500.'
       },
       {
         type: 'switch', key: 'verify', label: 'Re-verify each playlist',

@@ -173,7 +173,7 @@ function collectServers(payload) {
   var si = (payload && payload.servers_iframe) || {};
   Object.keys(si).forEach(function (name) { add(name, si[name], name === 'streamsvr' ? '' : name); });
   ((payload && payload.mq) || []).forEach(function (item) {
-    var q = ((item && item.title) || '').match(/(\d{3,4})p/i) || [][0];
+    var q = (((item && item.title) || '').match(/(\d{3,4})p/i) || [])[1] || '';
     var inner = (item && item.servers_iframe) || {};
     Object.keys(inner).forEach(function (name) { add(item.title || name, inner[name], q); });
     if (item && item.url) add(item.title || 'download', item.url, q);

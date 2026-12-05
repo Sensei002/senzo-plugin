@@ -15,6 +15,27 @@ export class HttpError extends Error {
   }
 }
 
+// Query params that must never appear in a log line or an HTTP response.
+const SECRET_PARAM = /^(api_?key|key|apikey|token|access_?token|auth|sig|signature|secret|password|pass)$/i
+
+/** Strip credential-bearing query values from a URL used in a message. */
+export function redactUrl (raw) {
+  const text = String(raw ?? '')
+  try {
+    const u = new URL(text)
+    let changed = false
+    for (const k of [...u.searchParams.keys()]) {
+      if (SECRET_PARAM.test(k)) {
+        u.searchParams.set(k, '***')
+        changed = true
+      }
+    }
+    return changed ? u.href : text
+  } catch {
+    return text
+  }
+}
+
 const BROWSER_ACCEPTS = {
   html: 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
   json: 'application/json, text/plain, */*',
@@ -99,9 +120,9 @@ export async function request (url, opts = {}) {
       }
       // 4xx is usually final (bad path / blocked) except rate limiting.
       if (res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429) {
-        throw new HttpError(`HTTP ${res.status} for ${url}`, { status: res.status, url, body: text.slice(0, 500) })
+        throw new HttpError(`HTTP ${res.status} for ${redactUrl(url)}`, { status: res.status, url, body: text.slice(0, 500) })
       }
-      lastErr = new HttpError(`HTTP ${res.status} for ${url}`, { status: res.status, url, body: text.slice(0, 500) })
+      lastErr = new HttpError(`HTTP ${res.status} for ${redactUrl(url)}`, { status: res.status, url, body: text.slice(0, 500) })
     } catch (err) {
       if (err instanceof HttpError) throw err
       lastErr = err
@@ -111,7 +132,7 @@ export async function request (url, opts = {}) {
     }
     if (attempt < retries) await sleep(backoff * (attempt + 1) + Math.random() * 200)
   }
-  throw lastErr || new HttpError(`request failed: ${url}`, { url })
+  throw lastErr || new HttpError(`request failed: ${redactUrl(url)}`, { url })
 }
 
 export const getJson = (url, opts = {}) =>

@@ -39,10 +39,16 @@ export const hosts = {
     tv: 'https://vidlink.pro/tv/{tmdb}/{season}/{episode}',
     required: { Referer: 'https://www.1flex.org/' }
   },
-  'vidfast': {
+  'vidfast.pro': {
     label: 'VidFast',
     movie: 'https://vidfast.pro/movie/{tmdb}?autoPlay=true',
     tv: 'https://vidfast.pro/tv/{tmdb}/{season}/{episode}?autoPlay=true',
+    required: { Referer: 'https://www.1flex.org/' }
+  },
+  'vidfast.vc': {
+    label: 'VidFast',
+    movie: 'https://vidfast.vc/movie/{tmdb}?autoPlay=true',
+    tv: 'https://vidfast.vc/tv/{tmdb}/{season}/{episode}?autoPlay=true',
     required: { Referer: 'https://www.1flex.org/' }
   },
   'player.vidzee.wtf': {
@@ -78,9 +84,10 @@ export function matchHost (url) {
   let host
   try { host = new URL(url).hostname } catch { return null }
   const keys = Object.keys(hosts).sort((a, b) => b.length - a.length)
+  // Hostname borders only: `includes()` let "notviduki.net" match "viduki.net".
   for (const key of keys) {
-    const bare = key.replace(/^https?:\/\//, '')
-    if (host === bare || host.endsWith('.' + bare) || host.includes(bare)) return { key, rule: hosts[key] }
+    const bare = key.replace(/^https?:\/\//, '').replace(/^www\./, '')
+    if (host === bare || host.endsWith('.' + bare)) return { key, rule: hosts[key] }
   }
   return null
 }

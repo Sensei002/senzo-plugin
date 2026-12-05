@@ -2,6 +2,18 @@
 // It only produces an install URL: {base}/{config}/manifest.json
 import { env, PROVIDER_IDS, PROVIDER_LABELS } from '../config.js'
 import { publicBase } from './proxy.js'
+import { version } from '../version.js'
+
+// `base` comes from the Host header, so it must not be able to close the
+// <script> block it is embedded in.
+function jsJson (value) {
+  return JSON.stringify(value)
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/&/g, '\\u0026')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029')
+}
 
 function providerCards () {
   return PROVIDER_IDS.map(id => {
@@ -96,7 +108,7 @@ export function configurePage (req) {
   <div class="out" id="url"></div>
 </form>
 <script>
-const BASE = ${JSON.stringify(base)};
+const BASE = ${jsJson(base)};
 const f = document.getElementById('f'), out = document.getElementById('url'), install = document.getElementById('install');
 function build () {
   const p = new URLSearchParams();
@@ -115,7 +127,6 @@ function build () {
   const seg = btoa(qs).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
   const url = BASE + '/' + seg + '/manifest.json';
   out.textContent = url;
-  install.href = 'https://stremio.com/addon/?url=' + encodeURIComponent(url);
   return url;
 }
 f.addEventListener('change', () => { build(); setInstallHref(); });
@@ -125,6 +136,6 @@ document.getElementById('copy').onclick = async () => { try { await navigator.cl
 document.getElementById('reset').onclick = () => { location.href = BASE + '/configure' };
 build(); setInstallHref();
 </script>
-<p><small>senzo-plugin v0.1.0 - self-hosted scraper addon. Add <code>/healthz</code> for provider status, <code>/providers</code> for capabilities.</small></p>
+<p><small>senzo-plugin v${version} - self-hosted scraper addon. Add <code>/healthz</code> for provider status, <code>/providers</code> for capabilities.</small></p>
 </body></html>`
 }

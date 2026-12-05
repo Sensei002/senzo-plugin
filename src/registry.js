@@ -67,11 +67,15 @@ export async function getStreamsFor (providerIds, type, ids, opts, cfg) {
   for (const res of results) {
     if (res.status !== 'fulfilled') continue
     const { pid, streams, subtitles } = res.value
-    all.streams.push(...(streams || []).map(s => s))
+    const list = streams || []
+    all.streams.push(...list)
+    // "no streams" is a diagnosis, not a non-event: without this an addon that
+    // resolved nothing looks exactly like one that was never installed.
+    if (!list.length && !all.errors[pid]) all.errors[pid] = 'no streams'
     if (subtitles?.length && !all.subtitles.length) {
       all.subtitles = subtitles.map(x => typeof x === 'string' ? { url: x } : x)
     }
-    log.debug(pid, '->', streams?.length || 0, 'streams')
+    log.debug(pid, '->', list.length, 'streams')
   }
   return all
 }

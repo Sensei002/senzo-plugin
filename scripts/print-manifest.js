@@ -1,11 +1,10 @@
 // Prints the manifest that the running (or about-to-run) addon serves.
 //   node scripts/print-manifest.js | pbcopy
-import { createRequire } from 'node:module'
+import '../src/env.js'
 import { buildConfig, env } from '../src/config.js'
 import { catalogsFor } from '../src/registry.js'
 import { version } from '../src/version.js'
 
-const require = createRequire(import.meta.url)
 const cfg = buildConfig({})
 
 const manifest = {

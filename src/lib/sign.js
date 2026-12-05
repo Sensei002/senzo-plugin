@@ -5,16 +5,29 @@ import crypto from 'node:crypto'
 const SECRET = process.env.SENZO_SECRET ||
   crypto.createHash('sha256').update(`senzo-plugin:${process.pid}:${Date.now()}`).digest('hex')
 
+/** Stable digest of the headers that will be re-attached (names AND values). */
+function fingerprint (headers) {
+  if (!headers) return ''
+  return Object.keys(headers)
+    .sort()
+    .map(k => `${String(k).toLowerCase()}:${String(headers[k])}`)
+    .join('\n')
+}
+
 export function sign (url, headers) {
-  const h = headers ? Object.keys(headers).sort().join(',') : ''
-  return crypto.createHmac('sha256', SECRET).update(`${url}\n${h}`).digest('base64url').slice(0, 22)
+  return crypto.createHmac('sha256', SECRET)
+    .update(`${url}\n${fingerprint(headers)}`)
+    .digest('base64url')
+    .slice(0, 22)
 }
 
 export function verify (url, headers, sig) {
   if (!sig) return false
   const expected = sign(url, headers)
+  const given = String(sig)
+  if (given.length !== expected.length) return false
   try {
-    return crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(String(sig).slice(0, 32)))
+    return crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(given))
   } catch {
     return false
   }

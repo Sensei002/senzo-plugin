@@ -1,7 +1,7 @@
 // HTTP server assembly: express + Stremio addon-protocol routes + /configure + /proxy.
 import express from 'express'
 import { buildConfig, describeConfig, env, PROVIDER_IDS, warnIfStale } from './config.js'
-import { logger, loadDotEnv, setLogLevel } from './log.js'
+import { logger, setLogLevel } from './log.js'
 import { getStreamsFor, catalogsFor, list as providerList, health, moduleFor } from './registry.js'
 import { resolveIds } from './lib/ids.js'
 import { finalize, applyProxy, publicStream, label } from './lib/streams.js'
@@ -36,7 +36,6 @@ function decodeConfigSegment (segment) {
   if (segment.includes('=')) return Object.fromEntries(new URLSearchParams(segment))
   // url-safe base64 of that query string (what /configure emits)
   try {
-    const b64 = segment.replace(/[-_]/g, '').padEnd(Math.ceil(segment.length / 4) * 4, '=')
     const raw = Buffer.from(segment.replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8')
     if (raw && /^[ -~]+$/.test(raw) && raw.includes('=')) return Object.fromEntries(new URLSearchParams(raw))
   } catch { /* not base64 */ }
@@ -104,7 +103,8 @@ export function createApp () {
       let list = applyProxy(finalize(streams, cfg), cfg, base)
       list = list.map(publicStream)
       if (subtitles.length) {
-        for (const s of list.filter(x => x.url && x._meta?.kind !== 'external').slice(0, 8)) s.subtitles = subtitles
+        // external entries have no `url`, so this only ever hits real media
+        for (const s of list.filter(x => x.url).slice(0, 8)) s.subtitles = subtitles
       }
       if (cfg.debug) list = [...list, debugStream(cfg, ids, base)]
       log.info(`${type}/${rawId} -> ${list.length} streams in ${Date.now() - started}ms`,
@@ -144,9 +144,33 @@ export function createApp () {
   app.get('/configure', (req, res) => res.setHeader('Content-Type', 'text/html; charset=utf-8').send(configurePage(req)))
   app.get('/configure/', (req, res) => res.redirect(302, '/configure'))
   app.get('/', (req, res) => res.redirect('/configure'))
+  // Probing every provider costs a real scrape (NovaHD's ping resolves a full
+  // stream), so keep the result around for a minute and a half instead of
+  // re-scraping on every healthcheck tick.
+  let healthCache = { at: 0, value: null }
+  const cachedHealth = async () => {
+    if (healthCache.value && Date.now() - healthCache.at < 90_000) return healthCache.value
+    const value = await health()
+    healthCache = { at: Date.now(), value }
+    return value
+  }
   app.get('/healthz', async (req, res) => {
-    const checks = await health()
-    res.json({ ok: true, name: 'senzo-plugin', version, providers: checks, defaults: describeConfig(buildConfig({})) })
+    let providers = {}
+    try {
+      providers = await cachedHealth()
+    } catch (err) {
+      log.warn('health check failed', err?.message)
+    }
+    const up = Object.values(providers).filter(p => p?.ok).length
+    res.setHeader('Cache-Control', 'no-store')
+    res.json({
+      ok: true, // the process is serving; provider state is reported separately
+      name: 'senzo-plugin',
+      version,
+      providersUp: `${up}/${Object.keys(providers).length}`,
+      providers,
+      defaults: describeConfig(buildConfig({}))
+    })
   })
   app.get('/providers', (_req, res) => res.json(providerList()))
   attachProxyRoutes(app)
@@ -165,7 +189,7 @@ function debugStream (cfg, ids, base) {
 }
 
 export function start () {
-  loadDotEnv()
+  // .env is already loaded by ./env.js (imported first from index.js).
   setLogLevel(process.env.LOG_LEVEL)
   warnIfStale(buildConfig({}))
   const boot = logger('boot')

@@ -11,6 +11,9 @@ import { logger } from '../log.js'
 import { env } from '../config.js'
 
 const log = logger('proxy')
+// Applies to connect + first byte only; a long media stream is left alone once
+// the response headers are in.
+const UPSTREAM_TIMEOUT = 30000
 const HOP_BY_HOP = /^(connection|keep-alive|proxy-|transfer-encoding|upgrade|content-encoding|content-length|$)/i
 
 function allowedUrl (raw) {
@@ -60,11 +63,19 @@ export function attachProxyRoutes (app) {
     }
 
     let upstream
+    const ctrl = new AbortController()
+    const timer = setTimeout(() => ctrl.abort(), UPSTREAM_TIMEOUT)
     try {
-      upstream = await fetch(target.href, { headers: fetchHeaders, redirect: 'follow' })
+      upstream = await fetch(target.href, { headers: fetchHeaders, redirect: 'follow', signal: ctrl.signal })
     } catch (err) {
       log.warn('fetch failed', target.hostname, err?.message)
-      return res.status(502).json({ error: 'upstream unreachable', detail: String(err?.message || '') })
+      const timedOut = ctrl.signal.aborted
+      return res.status(timedOut ? 504 : 502).json({
+        error: timedOut ? 'upstream timeout' : 'upstream unreachable',
+        detail: String(err?.message || '')
+      })
+    } finally {
+      clearTimeout(timer)
     }
 
     const contentType = upstream.headers.get('content-type') || ''
