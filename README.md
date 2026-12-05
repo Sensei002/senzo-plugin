@@ -7,7 +7,7 @@ first-party source, maintained in this repo) and `4khdhub` (a page scraper for 4
 | id | site | movie | tv | direct media |
 |---|---|---|---|---|
 | `novahd` | https://novahd.cc | ✅ | ✅ | ✅ real HLS (`/api/play/premium` + `/api/sources`: Swift/Heron/Rive, multi-audio + subs) |
-| `4khdhub` | https://4khdhub.one | ✅ | ✅ | ⚠️ none right now — the site's download buttons moved behind an ad gateway, see [Which sources still work](#which-sources-still-work) |
+| `4khdhub` | https://4khdhub.one | ✅ | ✅ | ⚠️ none right now — ships **disabled**: the site's download buttons moved behind an ad gateway, see [Which sources still work](#which-sources-still-work) |
 
 Two ways to use this repo:
 
@@ -24,8 +24,9 @@ Two ways to use this repo:
    ```
 3. Hit **Refresh** on the Plugins page (the app caches the repository manifest), then press
    **Test** on the sources you want.
-4. Every source ships **enabled**. Turn off the ones you do not need: each enabled source is
-   one more site the Plugins page waits on, and a dead one only adds time to every lookup.
+4. `novahd` ships **enabled** and `4khdhub` ships **disabled** (see
+   [Which sources still work](#which-sources-still-work)). Every enabled source is one more
+   site the Plugins page waits on, so only switch one on when it returns rows.
 
 Nothing to host: each `providers/*.js` is plain CommonJS run by the app, no `npm install`
 step. Neither shipped source needs a host module — the app can still supply
@@ -37,7 +38,8 @@ by editing `manifest.json` + dropping a file in `providers/` (local icons in `as
 
 `novahd` is maintained here and is the fast path: real HLS in under a second, every playlist
 verified before it is returned. `4khdhub` is a page scraper, so it lives or dies with the
-site's markup.
+site's markup - and it ships **disabled** for the reason below: flipping `"enabled"` to
+`true` in `manifest.json` is the only change needed the day the site serves a playable host.
 
 **4KHDHub answers with no rows at the moment, on purpose.** Its file hosts are gone: every
 button on a release page points at `greenmotors.club/?id=<blob>`, an ad gateway that keeps the
