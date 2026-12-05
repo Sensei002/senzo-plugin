@@ -1,7 +1,7 @@
 {
   "name": "senzo-plugin",
-  "version": "0.4.3",
-  "description": "Senzo Plugin - Nuvio/Senzo local scraper + Stremio addon server for NovaHD.",
+  "version": "0.5.0",
+  "description": "Local scrapers for Senzo plus a Stremio addon server for NovaHD.",
   "type": "module",
   "main": "src/index.js",
   "engines": {
@@ -12,13 +12,12 @@
     "dev": "node --watch src/index.js",
     "selftest": "node scripts/selftest.js",
     "manifest": "node scripts/print-manifest.js",
-    "test:nuvio": "node scripts/nuvio-selftest.cjs",
+    "test:sources": "node scripts/source-selftest.cjs",
     "test:addon": "node scripts/selftest.js"
   },
   "keywords": [
     "stremio",
     "stremio-addon",
-    "nuvio",
     "senzo",
     "scraper",
     "hls",

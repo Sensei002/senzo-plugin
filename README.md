@@ -1,34 +1,44 @@
 # senzo-plugin
 
-**NovaHD** as a scraper for **Nuvio / Senzo / Stremio**, in the same shape as
-[All-in-One-Nuvio](https://github.com/NuvioPlugin/All-in-One-Nuvio): a root `manifest.json`
-that lists scrapers, plus one self-contained `providers/<id>.js` file per website.
+Local scrapers for **Senzo**: a root `manifest.json` that lists every source, plus one
+self-contained `providers/<id>.js` file per website. `novahd` is the first-party source; the
+rest are community scrapers for individual streaming, anime and regional sites.
 
 | id | site | movie | tv | direct media |
 |---|---|---|---|---|
 | `novahd` | https://novahd.cc | ✅ | ✅ | ✅ real HLS (`/api/play/premium` + `/api/sources`: Swift/Heron/Rive, multi-audio + subs) |
+| 66 more | see `manifest.json` | | | each site's own streams |
 
 Two ways to use this repo:
 
-* **Nuvio / Senzo local scrapers** (no server, works straight from GitHub) → [Install](#install-as-nuvio--senzo-local-scrapers)
+* **Senzo local scrapers** (no server, works straight from GitHub) → [Install](#install-as-senzo-local-scrapers)
 * **Stremio-compatible addon server** (`/manifest.json` over HTTP, adds catalogs + a signed
   HLS proxy for streams that need special headers) → [Addon server](#run-the-addon-server-stremio)
 
-## Install as Nuvio / Senzo local scrapers
+## Install as Senzo local scrapers
 
-1. Nuvio → **Settings → Local Scrapers → Add**
+1. Senzo → **Settings → Local Scrapers → Add**
 2. Paste the raw manifest URL:
    ```
    https://raw.githubusercontent.com/Sensei002/senzo-plugin/refs/heads/main/manifest.json
    ```
 3. Hit **Refresh** on the Plugins page (the app caches the repository manifest), then press
-   **Test** on each source.
-4. NovaHD ships **enabled** and needs no settings: it talks to the site's own JSON API, so
-   there is no page to parse and no Cloudflare wall to get past.
+   **Test** on the sources you want.
+4. Every source ships **enabled**. Turn off the ones you do not need: each enabled source is
+   one more site the Plugins page waits on, and a dead one only adds time to every lookup.
 
-Nothing to host: each `providers/*.js` is plain CommonJS using only the global `fetch`, and
-Nuvio runs it in-app. Add/remove sites by editing `manifest.json` + dropping a file in
-`providers/` (icons live in `assets/`; regenerate with `node scripts/make-logos.cjs`).
+Nothing to host: each `providers/*.js` is plain CommonJS run by the app. Bundles that need a
+DOM or a hash library import `cheerio-without-node-native` or `crypto-js`, which the app
+supplies, so there is no `npm install` step. Add/remove sites by editing `manifest.json` +
+dropping a file in `providers/` (local icons live in `assets/`).
+
+### Which sources still work
+
+`novahd` is maintained here. The other 66 are community scrapers, each written against one
+site's markup, so a site redesign can quietly empty one. **Test** on the Plugins page is the
+fastest way to see what is alive; `node scripts/source-selftest.cjs --load` checks that every
+bundle still parses and exports `getStreams`, and `node scripts/source-selftest.cjs 4khdhub`
+runs one against real lookups.
 
 ### Scraper settings (`globalThis.SCRAPER_SETTINGS`)
 
@@ -46,13 +56,14 @@ waiting a few seconds later. NovaHD therefore fans every request out in parallel
 + `sources` + playlist verification at the same time) and returns once both jobs settle.
 Every request has its own abort deadline, so a slow CDN costs only that request.
 Verification is bounded, never skipped: everything returned has still passed the decoy
-check. Measured with `npm run test:nuvio`: 0.9-2.1s per title.
+check. Measured with `npm run test:sources`: 0.9-2.1s per title.
 
 ## Run the addon server (Stremio)
 
-The same NovaHD scraper, exposed as a real HTTP addon (Stremio/Nuvio/Senzo URL install), with
-extra machinery a local scraper can't have: catalogs, quality ranking/dedupe, timeouts, cache
-and a signed HLS proxy that attaches the `Referer`/`Origin` that NovaHD's CDN demands.
+The NovaHD scraper exposed as a real HTTP addon (Stremio/Senzo URL install), with extra
+machinery a local scraper can't have: catalogs, quality ranking/dedupe, timeouts, cache and a
+signed HLS proxy that attaches the `Referer`/`Origin` that NovaHD's CDN demands. The addon
+server still serves **NovaHD only** — the community sources above are local-scraper only.
 
 ```bash
 cd senzo-plugin
@@ -89,7 +100,7 @@ Provider-specific env vars are documented in [.env.example](.env.example).
 
 ## Adding a website
 
-### as a local scraper (Nuvio / Senzo)
+### as a local scraper (Senzo)
 
 Create `providers/mysite.js` — CommonJS, global `fetch` only, no npm deps, no build step:
 
@@ -142,9 +153,9 @@ Then register it in `manifest.json`:
 Check it locally before pushing (Node 18+, same contract the app uses):
 
 ```bash
-node scripts/nuvio-selftest.cjs            # all enabled scrapers
-node scripts/nuvio-selftest.cjs mysite     # just one
-npm run test:nuvio
+node scripts/source-selftest.cjs           # all enabled scrapers
+node scripts/source-selftest.cjs mysite    # just one
+npm run test:sources
 ```
 
 ### as an addon-server provider
@@ -156,10 +167,10 @@ Manifest, timeouts, dedupe, ranking, proxy and config page come for free.
 ## Layout
 
 ```
-manifest.json                 Nuvio/Senzo local-scraper registry (paste its raw URL in the app)
+manifest.json                 local-scraper registry (paste its raw URL in the app)
 providers/novahd.js           ← local scraper: CommonJS, fetch-only, no deps
 providers/package.json        "type":"commonjs" so Node can require it (root pkg is ESM)
-scripts/nuvio-selftest.cjs    runs providers/*.js the way the app does
+scripts/source-selftest.cjs   runs providers/*.js the way the app does
 scripts/selftest.js           runs the HTTP addon end-to-end
 src/                          the Stremio-protocol addon server
   index.js server.js config.js registry.js log.js version.js env.js
@@ -169,7 +180,7 @@ src/                          the Stremio-protocol addon server
 ```
 
 `novahd` is the same API-driven scraper on both sides; `src/providers/*` add catalogs, the
-proxy and Stremio stream objects, `providers/*` return the plain shape Nuvio expects.
+proxy and Stremio stream objects, `providers/*` return the plain shape the app expects.
 
 ## Known traps (already handled)
 
