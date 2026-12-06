@@ -1,7 +1,7 @@
 {
   "name": "Senzo Plugin",
-  "version": "0.9.0",
-  "description": "Direct movie and TV sources for Senzo. NovaHD, Cno, 4KHDHub and VixSrc all ship enabled. Point the app at this file's raw URL.",
+  "version": "0.10.0",
+  "description": "Direct movie and TV sources for Senzo. NovaHD, Cno, 4KHDHub, VixSrc and HollyMovieHD all ship enabled. Point the app at this file's raw URL.",
   "repo": "https://github.com/Sensei002/senzo-plugin",
   "scrapers": [
     {
@@ -87,6 +87,30 @@
         "m3u8"
       ],
       "logo": "https://www.google.com/s2/favicons?domain=vixsrc.to&sz=128",
+      "contentLanguage": [
+        "en"
+      ]
+    },
+    {
+      "id": "hollymoviehd",
+      "name": "HollyMovieHD",
+      "description": "HollyMovieHD (hollymoviehd.cc) HLS: TMDB title -> the WordPress post (or, for TV, the season page -> the episode post) -> #player2[data-streamkey] -> POST admin-ajax.php action=ajax_getlinkstream, which answers two things: servers_iframe (label -> goodstream.cc embed URL) and mq[] (the release ladder, one file name per quality). The embed URL alone is not a stream. Each goodstream embed is POSTed for its sources and the LS-25 /streamsvr/{id}/1-{d} media playlist is taken - the old Holly scraper guessed that range (/0-31, /0-9, /0-1) and threw away every non-#EXTM3U reply, which is why it never produced a row. The ?e= token is stripped, not forwarded: the same playlist answers 200 without it and an empty ?e= 403s. One row per quality the title actually has (720p + 1080p on everything sampled), each judged by a full distinct-segment playlist instead of a byte probe, because this CDN serves PNG-named MPEG-TS segments. The site and its player host sit behind a Cloudflare managed challenge, so the scraper needs the Cookie header of a browser that already passed it (cf_clearance is bound to the IP and the exact UA): one field per zone, hollymoviehd.cc for the post and ajax, goodstream.cc for the embed and the playlist. Every playlist and every segment needs Referer: https://goodstream.cc/ (a bare GET is 403), so these are the one set of rows in this repo that carry headers.",
+      "version": "1.0.0",
+      "author": "Sensei002",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/hollymoviehd.js",
+      "enabled": false,
+      "hasSettings": true,
+      "resources": [
+        "stream"
+      ],
+      "formats": [
+        "m3u8"
+      ],
+      "logo": "https://raw.githubusercontent.com/Sensei002/senzo-plugin/main/assets/hollymoviehd.png",
       "contentLanguage": [
         "en"
       ]

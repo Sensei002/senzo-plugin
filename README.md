@@ -1,10 +1,12 @@
 # senzo-plugin
 
 Local scrapers for **Senzo**: a root `manifest.json` that lists every source, plus one
-self-contained `providers/<id>.js` file per website. Four sources ship here: `novahd` (the
+self-contained `providers/<id>.js` file per website. Five sources ship here: `novahd` (the
 first-party source, maintained in this repo), `cno` (the sealed 4K HLS path), `4khdhub`
-(the page scraper, which hands back the largest files: real 4K REMUX MKV streams) and
-`vixsrc` (a fast 720p fallback for titles the other three miss).
+(the page scraper, which hands back the largest files: real 4K REMUX MKV streams),
+`vixsrc` (a fast 720p fallback for titles the other three miss) and `hollymoviehd` (a full
+quality HLS ladder per title, which needs a pasted cookie - see
+[HollyMovieHD](#hollymoviehd-is-the-one-source-that-needs-a-cookie)).
 
 | id | site | movie | tv | direct media |
 |---|---|---|---|---|
@@ -12,6 +14,7 @@ first-party source, maintained in this repo), `cno` (the sealed 4K HLS path), `4
 | `cno` | https://cno.to → playback on https://fli.cx | ✅ | ✅ | ✅ real HLS — one sealed master per title, full 2160/1080/720/480 ladder, no headers needed |
 | `4khdhub` | https://4khdhub.one | ✅ | ⛔ | ✅ direct MKV, one row per resolution tier (2160p REMUX → 1080p → 720p where the site has it); every row range-probed before it is returned; shows are season `.zip` packs, so TV is skipped |
 | `vixsrc` | https://vixsrc.to | ✅ | ✅ | ✅ HLS master, 480p + 720p ladder, no headers needed; two hops and one probe, about 1.2 s per title |
+| `hollymoviehd` | https://hollymoviehd.cc | ✅ | ✅ | ✅ HLS, one row per quality the title holds (1080p + 720p on everything sampled); **needs two pasted cookies and sends media headers** - the only source here that does |
 
 Two ways to use this repo:
 
@@ -32,9 +35,11 @@ https://raw.githubusercontent.com/Sensei002/senzo-plugin/refs/heads/main/manifes
 1. Open **Plugins** in Senzo. The repository is already listed; press **Refresh** only if you
    want the newest manifest immediately after a push here (the app caches it).
 2. Press **Test** on a source to check that it still reaches its site.
-3. All four ship **enabled**: `novahd`, `cno`, `4khdhub` and `vixsrc`. Every enabled source is
-   one more site the Plugins page waits on; `4khdhub` is the slowest of them at 2-5 s per
-   lookup (it walks a five-request chain, see
+3. `novahd`, `cno`, `4khdhub` and `vixsrc` ship **enabled**; `hollymoviehd` ships
+   **disabled** because it cannot answer a single title until two cookies are pasted into its
+   settings (see [HollyMovieHD](#hollymoviehd-is-the-one-source-that-needs-a-cookie)). Every
+   enabled source is one more site the Plugins page waits on; `4khdhub` is the slowest of them
+   at 2-5 s per lookup (it walks a five-request chain, see
    [Which sources still work](#which-sources-still-work)), so switch it off if you want the
    fastest possible list.
 
@@ -104,6 +109,43 @@ titles the 4K sources do not index, not a replacement for them. The row is hande
 URLs and browser pages by the path, and `&lang=en` is appended because the master otherwise
 marks the Italian audio track as default.
 
+#### HollyMovieHD is the one source that needs a cookie
+
+Everything else here is a bare GET. HollyMovieHD is not: the site and its player host sit
+behind a Cloudflare managed challenge, and a scraper cannot run a JS challenge. It therefore
+needs the `Cookie` header of a browser that has **already** passed it on the same device and
+network - `cf_clearance` is bound to the IP and to the exact user-agent. Two fields, one per
+zone: `hollymoviehd.cc` (the post and the player ajax) and `goodstream.cc` (the embed and the
+playlist). For each one open the host in your browser, DevTools > Network > any request >
+**Copy value** of the `cookie` request header, paste it, and put the `User-Agent` of that same
+browser in the third field. Cookies last a few hours; when the rows stop coming, paste fresh
+ones. The source ships **disabled** so an unconfigured install pays nothing for it - switch it
+on in **Plugins** once the two fields are filled.
+
+The chain it walks is the one the removed scraper could never finish: TMDB title -> the
+WordPress post (`/dune-part-two-2024/`; for TV the season page, then its `/episode/...` post)
+-> `#player2[data-streamkey]` -> `POST /wp-admin/admin-ajax.php` with
+`action=ajax_getlinkstream`, which answers **two** useful things: `servers_iframe` (label ->
+`goodstream.cc/embed/{id}`) and `mq[]`, the release ladder with one file name per quality.
+`servers_iframe` alone is not a stream. Each embed id is POSTed for its `sources`, and the
+`LS-25` `/streamsvr/{id}/1-{d}` media playlist is the row. The old build guessed that range
+(`/0-31`, `/0-9`, `/0-1`) and threw away every reply that was not `#EXTM3U`, so it never
+matched: `{d}` is per release (`1-5` for Dune: Part Two, `1-17` for The Odyssey) and only the
+embed POST knows it. The `?e=` token is stripped rather than forwarded - the same playlist
+answers 200 without it, and an *empty* `?e=` is a 403.
+
+**Quality:** every title sampled (Dune: Part Two, Sinners, The Odyssey, Breaking Bad) holds a
+720p and a 1080p encode and no 4K, and each one gets its own row, best first:
+`HollyMovieHD · 1080P`. A row is only published after its playlist answers `#EXTM3U` with a
+full, distinct segment list (1900+ `#EXTINF` on a film), because this CDN serves its segments
+as `.png` URLs that are really MPEG-TS.
+
+**Headers:** the playlist needs the `goodstream.cc` cookie and every segment needs
+`Referer: https://goodstream.cc/` (a bare GET is 403 `Attention Required`), so these are the
+only rows in this repo that carry `headers`. They play wherever headers are honoured; a player
+that drops them gets a 403 on the first segment. One lookup is 6 requests, ~1.5-2.5 s with
+valid cookies, and returns nothing in ~0.7 s when they are missing or stale.
+
 **Test** on the Plugins page is the fastest way to see what is alive;
 `node scripts/nuvio-selftest.cjs --load` checks that every bundle still parses and exports
 `getStreams`, and `node scripts/nuvio-selftest.cjs 4khdhub` runs one against real lookups.
@@ -119,6 +161,7 @@ returned by `onSettings()`), so behaviour is tunable without editing code:
 | `cno` | `verify`, `maxServers` |
 | `vixsrc` | none — the token is per lookup, so there is nothing to tune |
 | `4khdhub` | none — it takes no options |
+| `hollymoviehd` | `cookies` (hollymoviehd.cc), `streamCookies` (goodstream.cc), `userAgent`, `maxQualities`, `budget` |
 
 `hevc` is on by default and is what gets the full 480/720/1080/1440 ladder: NovaHD only
 serves HD as HEVC, and a client that does not claim those levels is answered with a bare
@@ -287,6 +330,15 @@ proxy and Stremio stream objects, `providers/*` return the plain shape the app e
   `User-Agent` + `Referer`. On the addon server that also routes them through `/proxy`
   (which keeps the minting egress IP and rewrites nested segment URIs with fresh signatures);
   Stremio desktop/web additionally gets `behaviorHints.proxyHeaders`.
+* **"HollyMovieHD shows nothing"** — the pasted cookie expired (they last a few hours), or the
+  `User-Agent` field does not match the browser that got the cookie. `cf_clearance` is bound to
+  both, so a copied cookie with the app's default UA is a challenge page, not a post. The
+  console says which one it was: `Cloudflare refused the post page` is the cookie, `the player
+  listed no streamsvr embed` is a page layout the regexes no longer match.
+* **"HollyMovieHD rows open and fail"** — the player is not forwarding the row's `headers`.
+  The playlist needs the `goodstream.cc` cookie and the segments need that Referer; a client
+  that strips headers gets 403 on the first segment. Nothing in the scrape can change that,
+  because the CDN is what demands it.
 * **"4KHDHub shows nothing"** — the old file asked for `.download-item` cards, which the
   site stopped serving when it moved to `#content-file` blocks, so four requests (domain,
   TMDB, search, page) ran and the answer was always empty; its retry backoff added another 1s
