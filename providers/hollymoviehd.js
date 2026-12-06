@@ -74,9 +74,30 @@ var MIN_DISTINCT = 4;    // a real file has hundreds; 4 is the repo's decoy floo
 
 function settings () { return globalThis.SCRAPER_SETTINGS || {}; }
 
+var ZONE_HOST = { holly: 'hollymoviehd.cc', stream: 'goodstream.cc' };
+
+/**
+ * Senzo may hand over the cookie jar of a browser that has already passed the
+ * challenge (SCRAPER_COOKIES = { 'host': 'cookie header' }, optionally as a
+ * function(host)). When it does, nothing has to be pasted by hand, and the
+ * source keeps working after a restart. Older builds have neither, so the
+ * settings fields remain the fallback.
+ */
+function bridged (host) {
+  var bag = globalThis.SCRAPER_COOKIES;
+  if (typeof bag === 'function') {
+    try { return String(bag(host) || ''); } catch (e) { return ''; }
+  }
+  if (!bag || typeof bag !== 'object') return '';
+  var keys = [host, 'https://' + host, 'www.' + host, host.replace(/^www\./, '')];
+  for (var i = 0; i < keys.length; i++) if (bag[keys[i]]) return String(bag[keys[i]]);
+  return '';
+}
+
 function cookieFor (zone) {
   var s = settings();
   var raw = zone === 'holly' ? (s.cookies || s.hollyCookie || '') : (s.streamCookies || s.playCookie || '');
+  if (!String(raw || '').trim()) raw = bridged(ZONE_HOST[zone] || '');
   raw = String(raw || '').trim();
   // A pasted header often arrives as "Cookie: ..." or wrapped in quotes by the
   // settings sheet; both are harmless to strip.
@@ -84,7 +105,11 @@ function cookieFor (zone) {
   return raw;
 }
 
-function ua () { return String(settings().userAgent || '').trim() || UA; }
+function ua () {
+  // The clearance cookie is bound to the user-agent that solved the challenge,
+  // so a browser-provided UA has to win over the built-in one.
+  return String(settings().userAgent || globalThis.SCRAPER_USER_AGENT || '').trim() || UA;
+}
 
 /* ---- http ---- */
 

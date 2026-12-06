@@ -148,9 +148,52 @@ only rows in this repo that carry `headers`. They play wherever headers are hono
 that drops them gets a 403 on the first segment. One lookup is 6 requests, ~1.5-2.5 s with
 valid cookies, and returns nothing in ~0.7 s when they are missing or stale.
 
+**Can the plugin fetch the cookie itself?** No. A Cloudflare clearance is issued by solving the
+challenge in a real browser: the answer is tied to the browser's TLS/HTTP2 fingerprint, its
+user-agent and the IP, and the cookie comes back `HttpOnly`, so no page script can read it either.
+A scraper only gets `fetch`, and the HTTP client underneath Senzo presents a Rust fingerprint,
+not Chromium's, so replaying the challenge from here cannot succeed. Two cookies pasted by hand -
+or handed over by the app - is the only route.
+
+**Making it automatic (app side).** The plugin already reads a bridge if the app provides one, so
+no scraper change is needed once Senzo grows it:
+
+```js
+globalThis.SCRAPER_COOKIES = { 'hollymoviehd.cc': 'cf_clearance=...', 'goodstream.cc': '...' };
+globalThis.SCRAPER_USER_AGENT = 'Mozilla/5.0 (...) Chrome/133.0.0.0 Safari/537.36';
+```
+
+Both are read before every request, and a bridge value wins over the settings fields (a function
+`(host) => cookie` is accepted too). Senzo is a native Rust app with no browser engine today, so
+the bridge needs three pieces, one of which is platform work:
+
+1. **Windows:** a hidden WebView2 window (`wry`, or `CreateCoreWebView2EnvironmentWithOptions`)
+   pointed at each host. Wait for the challenge to clear (`document.title` no longer
+   `Just a moment...`), then read the jar with `ICoreWebView2CookieManager::GetCookies(uri)` -
+   that returns `HttpOnly` cookies, which `document.cookie` does not.
+2. **Android:** a `WebView` plus `CookieManager.getInstance().getCookie(url)`, same wait.
+3. Publish the joined cookie string and the engine's exact `userAgent` into the scraper context
+   before `getStreams` runs. The UA matters: a clearance is rejected if the UA changes.
+
+Cache them per host until the clearance expires (hours, not days) and re-run the window when a
+scrape comes back empty while the page is challenged, and the "paste two cookies" step disappears.
+
 **Test** on the Plugins page is the fastest way to see what is alive;
 `node scripts/nuvio-selftest.cjs --load` checks that every bundle still parses and exports
 `getStreams`, and `node scripts/nuvio-selftest.cjs 4khdhub` runs one against real lookups.
+For HollyMovieHD, `scripts/holly-check.cjs` runs the real scraper and prints which hop failed
+without echoing the cookies:
+
+```powershell
+$env:HOLLY_COOKIES='cf_clearance=...; __cf_bm=...'          # hollymoviehd.cc
+$env:HOLLY_STREAM_COOKIES='cf_clearance=...; __cf_bm=...'   # goodstream.cc
+$env:HOLLY_UA='Mozilla/5.0 (...) Chrome/131.0.0.0 Safari/537.36'
+node scripts/holly-check.cjs 693134 movie                    # Dune: Part Two
+node scripts/holly-check.cjs 1396 tv 1 3                     # Breaking Bad S01E03
+```
+
+When it finds rows it also fetches the first segment and names its container, which is the one
+hop a player fails on when headers are dropped.
 
 ### Scraper settings (`globalThis.SCRAPER_SETTINGS`)
 
