@@ -1,7 +1,7 @@
 {
   "name": "Senzo Plugin",
-  "version": "0.8.3",
-  "description": "Direct movie and TV sources for Senzo. NovaHD, Cno and 4KHDHub all ship enabled. Point the app at this file's raw URL.",
+  "version": "0.9.0",
+  "description": "Direct movie and TV sources for Senzo. NovaHD, Cno, 4KHDHub and VixSrc all ship enabled. Point the app at this file's raw URL.",
   "repo": "https://github.com/Sensei002/senzo-plugin",
   "scrapers": [
     {
@@ -67,6 +67,26 @@
         "m3u8"
       ],
       "logo": "https://www.google.com/s2/favicons?domain=cno.to&sz=128",
+      "contentLanguage": [
+        "en"
+      ]
+    },
+    {
+      "id": "vixsrc",
+      "name": "VixSrc",
+      "description": "VixSrc (vixsrc.to) HLS, the player behind most of the sites on this list: TMDB id -> /api/movie/<id> or /api/tv/<id>/<s>/<e> -> the embed page, whose window.masterPlaylist hands out the playlist token -> the master playlist itself. Two hops and one probe, about a second per title, and every URL it returns answers a bare GET with no Referer, cookie or UA, so nothing is routed through the desktop proxy. The current playlist service publishes a 480p + 720p ladder for every title sampled and gates full HD behind a flag that answers 403, so this is a fast 720p fallback that covers titles the other sources miss - not a 4K source.",
+      "version": "1.0.0",
+      "author": "Sensei002",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/vixsrc.js",
+      "enabled": true,
+      "formats": [
+        "m3u8"
+      ],
+      "logo": "https://www.google.com/s2/favicons?domain=vixsrc.to&sz=128",
       "contentLanguage": [
         "en"
       ]

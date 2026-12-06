@@ -1,15 +1,17 @@
 # senzo-plugin
 
 Local scrapers for **Senzo**: a root `manifest.json` that lists every source, plus one
-self-contained `providers/<id>.js` file per website. Three sources ship here: `novahd` (the
-first-party source, maintained in this repo), `cno` (the sealed 4K HLS path) and `4khdhub`
-(the page scraper, which hands back the largest files: real 4K REMUX MKV streams).
+self-contained `providers/<id>.js` file per website. Four sources ship here: `novahd` (the
+first-party source, maintained in this repo), `cno` (the sealed 4K HLS path), `4khdhub`
+(the page scraper, which hands back the largest files: real 4K REMUX MKV streams) and
+`vixsrc` (a fast 720p fallback for titles the other three miss).
 
 | id | site | movie | tv | direct media |
 |---|---|---|---|---|
 | `novahd` | https://novahd.cc | ✅ | ✅ | ✅ real HLS (`/api/play/premium` + `/api/sources`: Swift/Heron/Rive, multi-audio + subs) |
 | `cno` | https://cno.to → playback on https://fli.cx | ✅ | ✅ | ✅ real HLS — one sealed master per title, full 2160/1080/720/480 ladder, no headers needed |
 | `4khdhub` | https://4khdhub.one | ✅ | ⛔ | ✅ direct MKV, one row per resolution tier (2160p REMUX → 1080p → 720p where the site has it); every row range-probed before it is returned; shows are season `.zip` packs, so TV is skipped |
+| `vixsrc` | https://vixsrc.to | ✅ | ✅ | ✅ HLS master, 480p + 720p ladder, no headers needed; two hops and one probe, about 1.2 s per title |
 
 Two ways to use this repo:
 
@@ -30,9 +32,9 @@ https://raw.githubusercontent.com/Sensei002/senzo-plugin/refs/heads/main/manifes
 1. Open **Plugins** in Senzo. The repository is already listed; press **Refresh** only if you
    want the newest manifest immediately after a push here (the app caches it).
 2. Press **Test** on a source to check that it still reaches its site.
-3. All three ship **enabled**: `novahd`, `cno` and `4khdhub`. Every enabled source is one
-   more site the Plugins page waits on; `4khdhub` is the slowest of the three at about
-   2-3 s per lookup (it walks a five-request chain, see
+3. All four ship **enabled**: `novahd`, `cno`, `4khdhub` and `vixsrc`. Every enabled source is
+   one more site the Plugins page waits on; `4khdhub` is the slowest of them at 2-5 s per
+   lookup (it walks a five-request chain, see
    [Which sources still work](#which-sources-still-work)), so switch it off if you want the
    fastest possible list.
 
@@ -89,6 +91,19 @@ at 2560x1600, `Rigel`/`Altair` are sold as 1080p and declare 800p). Measured wit
 `npm run test:nuvio`: **0.39-0.99 s per title**, one 4K row; the list's eight *external*
 servers need 1.4-6.6 s for the same ladder and are only probed if the own encode refuses.
 
+**`vixsrc` is the fallback that always has an answer.** It is the embed host behind a lot of
+the sites on the bestfreestreaming list, and its player publishes everything a scraper needs
+as plain strings: `/api/movie/<id>` (or `/api/tv/<id>/<season>/<episode>`) returns an embed
+path, and that page carries `window.masterPlaylist` with the playlist token. Two hops, one
+probe, **1.1-1.5 s per title**, and the master, its variants and its segments all answer a
+bare GET - no Referer, no cookie - so nothing goes through the desktop proxy. What it does
+not have is resolution: every title sampled ships a 480p + 720p ladder, and full HD is
+gated behind a `canPlayFHD` flag that answers 403, so this is a fast 720p row that covers
+titles the 4K sources do not index, not a replacement for them. The row is handed over as
+`/playlist/<id>.m3u8` rather than `/playlist/<id>` because the app sorts rows into media
+URLs and browser pages by the path, and `&lang=en` is appended because the master otherwise
+marks the Italian audio track as default.
+
 **Test** on the Plugins page is the fastest way to see what is alive;
 `node scripts/nuvio-selftest.cjs --load` checks that every bundle still parses and exports
 `getStreams`, and `node scripts/nuvio-selftest.cjs 4khdhub` runs one against real lookups.
@@ -102,6 +117,7 @@ returned by `onSettings()`), so behaviour is tunable without editing code:
 |---|---|
 | `novahd` | `maxServers`, `maxQualities`, `verify`, `hevc` |
 | `cno` | `verify`, `maxServers` |
+| `vixsrc` | none — the token is per lookup, so there is nothing to tune |
 | `4khdhub` | none — it takes no options |
 
 `hevc` is on by default and is what gets the full 480/720/1080/1440 ladder: NovaHD only
@@ -125,7 +141,7 @@ check. Measured with `npm run test:nuvio`: 0.6-1.8s per title.
 The NovaHD scraper exposed as a real HTTP addon (Stremio/Senzo URL install), with extra
 machinery a local scraper can't have: catalogs, quality ranking/dedupe, timeouts, cache and a
 signed HLS proxy that attaches the `Referer`/`Origin` that NovaHD's CDN demands. The addon
-server still serves **NovaHD only** — `4khdhub` and `cno` are local-scraper only.
+server still serves **NovaHD only** — `4khdhub`, `cno` and `vixsrc` are local-scraper only.
 
 ```bash
 cd senzo-plugin
@@ -233,6 +249,7 @@ manifest.json                 local-scraper registry (paste its raw URL in the a
 providers/novahd.js           ← local scraper: CommonJS, fetch-only, no deps
 providers/4khdhub.js          ← local scraper: page parser, no deps either
 providers/cno.js              ← local scraper: catalog + sealed HLS, no deps
+providers/vixsrc.js           ← local scraper: embed page -> playlist token, no deps
 providers/package.json        "type":"commonjs" so Node can require it (root pkg is ESM)
 scripts/nuvio-selftest.cjs    runs providers/*.js the way the app does
 scripts/selftest.js           runs the HTTP addon end-to-end
