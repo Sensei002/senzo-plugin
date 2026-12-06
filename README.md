@@ -4,7 +4,7 @@ Local scrapers for **Senzo**: a root `manifest.json` that lists every source, pl
 self-contained `providers/<id>.js` file per website. Five sources ship here: `novahd` (the
 first-party source, maintained in this repo), `cno` (the sealed 4K HLS path), `4khdhub`
 (the page scraper, which hands back the largest files: real 4K REMUX MKV streams),
-`vixsrc` (a fast 720p fallback for titles the other three miss) and `hollymoviehd` (a full
+`vixsrc` (a fast 720p fallback for titles the bigger sources miss) and `hollymoviehd` (a full
 quality HLS ladder per title, which needs a pasted cookie - see
 [HollyMovieHD](#hollymoviehd-is-the-one-source-that-needs-a-cookie)).
 
