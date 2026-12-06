@@ -17,20 +17,28 @@ Two ways to use this repo:
 * **Stremio-compatible addon server** (`/manifest.json` over HTTP, adds catalogs + a signed
   HLS proxy for streams that need special headers) → [Addon server](#run-the-addon-server-stremio)
 
-## Install as Senzo local scrapers
+## Use it in Senzo
 
-1. Senzo → **Settings → Local Scrapers → Add**
-2. Paste the raw manifest URL:
-   ```
-   https://raw.githubusercontent.com/Sensei002/senzo-plugin/refs/heads/main/manifest.json
-   ```
-3. Hit **Refresh** on the Plugins page (the app caches the repository manifest), then press
-   **Test** on the sources you want.
-4. All three ship **enabled**: `novahd`, `cno` and `4khdhub`. Every enabled source is one
+This repository is **built into Senzo**. Both the desktop and Android apps install it on first
+launch, keep it on through updates, and show it on the **Plugins** page marked **Built in**, so
+there is nothing to add and nothing to set up:
+
+```
+https://raw.githubusercontent.com/Sensei002/senzo-plugin/refs/heads/main/manifest.json
+```
+
+1. Open **Plugins** in Senzo. The repository is already listed; press **Refresh** only if you
+   want the newest manifest immediately after a push here (the app caches it).
+2. Press **Test** on a source to check that it still reaches its site.
+3. All three ship **enabled**: `novahd`, `cno` and `4khdhub`. Every enabled source is one
    more site the Plugins page waits on; `4khdhub` is the slowest of the three at about
    2-3 s per lookup (it walks a five-request chain, see
    [Which sources still work](#which-sources-still-work)), so switch it off if you want the
    fastest possible list.
+
+Because the repository is built in, it cannot be removed as a whole; its sources have their own
+switches. On an older build that still asks for a manifest URL, paste the URL above into
+**Plugins → Add repository**.
 
 Nothing to host: each `providers/*.js` is plain CommonJS run by the app, no `npm install`
 step. Neither shipped source needs a host module — the app can still supply
