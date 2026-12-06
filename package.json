@@ -1,6 +1,6 @@
 {
   "name": "senzo-plugin",
-  "version": "0.8.2",
+  "version": "0.8.3",
   "description": "Local scrapers for Senzo plus a Stremio addon server for NovaHD.",
   "type": "module",
   "main": "src/index.js",
