@@ -1,11 +1,13 @@
 # senzo-plugin
 
 Local scrapers for **Senzo**: a root `manifest.json` that lists every source, plus one
-self-contained `providers/<id>.js` file per website. Five sources ship here: `novahd` (the
+self-contained `providers/<id>.js` file per website. Seven sources ship here: `novahd` (the
 first-party source, maintained in this repo), `cno` (the sealed 4K HLS path), `4khdhub`
 (the page scraper, which hands back the largest files: real 4K REMUX MKV streams),
-`vixsrc` (a fast 720p fallback for titles the bigger sources miss) and `hollymoviehd` (a full
-quality HLS ladder per title, which needs a pasted cookie - see
+`ctgmovies` (the fastest direct-file source - a 4K MP4/MKV on the site's own drives, no
+headers), `desiflix` (the Indian-audio archive: direct MKV, CDN permitting), `vixsrc` (a fast
+720p fallback for titles the bigger sources miss) and `hollymoviehd` (a full quality HLS
+ladder per title, which needs a pasted cookie - see
 [HollyMovieHD](#hollymoviehd-is-the-one-source-that-needs-a-cookie)).
 
 | id | site | movie | tv | direct media |
@@ -13,6 +15,8 @@ quality HLS ladder per title, which needs a pasted cookie - see
 | `novahd` | https://novahd.cc | ✅ | ✅ | ✅ real HLS (`/api/play/premium` + `/api/sources`: Swift/Heron/Rive, multi-audio + subs) |
 | `cno` | https://cno.to → playback on https://fli.cx | ✅ | ✅ | ✅ real HLS — one sealed master per title, full 2160/1080/720/480 ladder, no headers needed |
 | `4khdhub` | https://4khdhub.one | ✅ | ⛔ | ✅ direct MKV, one row per resolution tier (2160p REMUX → 1080p → 720p where the site has it); every row range-probed before it is returned; shows are season `.zip` packs, so TV is skipped |
+| `ctgmovies` | https://ctgmovies.com | ✅ | ✅ | ✅ direct MP4 (x264) + MKV (x265) on the site's own drives, up to a real 2160p WEB-DL at 24 GB; no headers, no proxy; 0.4-1.5 s per film and one request per whole series |
+| `desiflix` | https://manifest.desitvhub.eu.org | ✅ | ✅ | ✅ direct MKV, 1080p FHD / 720p HD / 480p SD with Hindi + English audio; every row byte-probed because the CDN answers headers for a moved file and then stalls; ~1 s when the mirrors answer, up to 5 s when none do |
 | `vixsrc` | https://vixsrc.to | ✅ | ✅ | ✅ HLS master, 480p + 720p ladder, no headers needed; two hops and one probe, about 1.2 s per title |
 | `hollymoviehd` | https://hollymoviehd.cc | ✅ | ✅ | ✅ HLS, one row per quality the title holds (1080p + 720p on everything sampled); **needs two pasted cookies and sends media headers** - the only source here that does |
 
@@ -35,13 +39,13 @@ https://raw.githubusercontent.com/Sensei002/senzo-plugin/refs/heads/main/manifes
 1. Open **Plugins** in Senzo. The repository is already listed; press **Refresh** only if you
    want the newest manifest immediately after a push here (the app caches it).
 2. Press **Test** on a source to check that it still reaches its site.
-3. All five ship **enabled**. `hollymoviehd` answers nothing until two cookies are pasted
+3. All seven ship **enabled**. `hollymoviehd` answers nothing until two cookies are pasted
    into its settings (see
    [HollyMovieHD](#hollymoviehd-is-the-one-source-that-needs-a-cookie)) and gives up in ~0.7 s
    until then; the app refuses to edit a source its manifest has disabled, so it has to ship on.
-   Every enabled source is one more site the Plugins page waits on; `4khdhub` is the slowest of
-   them at 2-5 s per lookup (it walks a five-request chain, see
-   [Which sources still work](#which-sources-still-work)), so switch it off if you want the
+   Every enabled source is one more site the Plugins page waits on; `4khdhub` (a five-request
+   chain at 2-5 s) and `desiflix` (up to 5 s when its CDN stalls) are the slowest of them, see
+   [Which sources still work](#which-sources-still-work), so switch those off if you want the
    fastest possible list.
 
 Because the repository is built in, it cannot be removed as a whole; its sources have their own
@@ -49,10 +53,11 @@ switches. On an older build that still asks for a manifest URL, paste the URL ab
 **Plugins → Add repository**.
 
 Nothing to host: each `providers/*.js` is plain CommonJS run by the app, no `npm install`
-step. Neither shipped source needs a host module — the app can still supply
+step. No shipped source needs a host module — the app can still supply
 `cheerio-without-node-native` or `crypto-js` to a scraper that asks, but a `require` of one
-makes that file impossible to run in the self-test harness, so both parse by hand. Add a site
-by editing `manifest.json` + dropping a file in `providers/` (local icons in `assets/`).
+makes that file impossible to run in the self-test harness, so every one of them parses by
+hand. Add a site by editing `manifest.json` + dropping a file in `providers/` (local icons
+in `assets/`).
 
 ### Which sources still work
 
@@ -109,6 +114,35 @@ titles the 4K sources do not index, not a replacement for them. The row is hande
 `/playlist/<id>.m3u8` rather than `/playlist/<id>` because the app sorts rows into media
 URLs and browser pages by the path, and `&lang=en` is appended because the master otherwise
 marks the Italian audio track as default.
+
+**`ctgmovies` is the fastest source here that hands back a 4K file.** The site publishes its
+catalogue as JSON instead of HTML, so a lookup is TMDB title -> `/api/v1/movies?search=<title>`
+-> the record whose `tmdb_id` matches -> `/api/v1/movies/<slug>`, and that is the whole chain:
+**two requests, 0.4-1.5 s per film**, no player page, no cookie, no Referer. Series are cheaper
+than that after the first call: `/api/v1/tv/<id>` returns every episode of every season with its
+links already attached (Breaking Bad: 62 episodes in 144 KB), so switching episode is a local
+filter and the lookup for `S01E03` takes 0.4 s. Rows are direct MP4 (x264) and MKV (x265) files
+on `movie.ctgfun.com`, `ftp.ctgfun.com` and `dl.ctgfun.com`, and a 1 KB Range GET is answered in
+30-110 ms - which is why every file is probed before it is published, since the records keep
+links for releases that have since been moved off disk. The ladder is a real one: Deadpool &
+Wolverine gives a **2160p WEB-DL at 24 GB**, Dune: Part Two a 1080p WEBRip at 3.3 GB, Fight
+Club 1080p + 720p (3.1 GB / 1.4 GB). When two encodes share a tier the MP4 wins, so the player
+is never handed an HEVC file while an AVC release of the same height exists.
+
+**`desiflix` is the source for Indian audio, and its CDN is the only unreliable part.** It is a
+Stremio manifest keyed by IMDb id: TMDB id -> the record's `imdb_id` -> `/stream/movie/<imdb>.json`
+(or `/stream/series/<imdb>:<s>:<e>.json`), and the reply is already the final file - a direct
+MKV on `fyvio.songoku.qzz.io`, 3-5 rows per title, 1080p FHD / 720p HD / 540p SD, each naming
+its size and its audio track (`Audio: English`, or Hindi / Tamil / Dual-Audio in the file name).
+No embeds and no headers. The manifest answers in under 100 ms; the CDN does not always follow:
+for a release that has been moved it still answers **206 with a correct `Content-Range`**
+(Breaking Bad S01E01 1080p: `bytes 0-1/1057201443`, in 11-330 ms) and then sends **zero bytes**
+- twelve seconds and counting - while a live file on the same title served 1 MB in 115 ms
+(8.9 MB/s). No header check can tell those two apart, so every row is probed for its first
+kilobyte and dropped when nothing arrives; the probe stops as soon as two mirrors answer, so a
+healthy title costs ~1 s and a dead one burns the 4 s cap. A title whose every mirror stalls
+returns nothing rather than a row that freezes the player - the `Keep rows when every mirror
+stalls` setting inverts that if you would rather retry later.
 
 #### HollyMovieHD is the one source that needs a cookie
 
@@ -336,8 +370,11 @@ Manifest, timeouts, dedupe, ranking, proxy and config page come for free.
 manifest.json                 local-scraper registry (paste its raw URL in the app)
 providers/novahd.js           ← local scraper: CommonJS, fetch-only, no deps
 providers/4khdhub.js          ← local scraper: page parser, no deps either
+providers/ctgmovies.js        ← local scraper: JSON catalogue -> direct MP4/MKV, no deps
+providers/desiflix.js         ← local scraper: IMDb-keyed manifest -> direct MKV, no deps
 providers/cno.js              ← local scraper: catalog + sealed HLS, no deps
 providers/vixsrc.js           ← local scraper: embed page -> playlist token, no deps
+providers/hollymoviehd.js     ← local scraper: cookie-gated HLS, no deps
 providers/package.json        "type":"commonjs" so Node can require it (root pkg is ESM)
 scripts/nuvio-selftest.cjs    runs providers/*.js the way the app does
 scripts/selftest.js           runs the HTTP addon end-to-end

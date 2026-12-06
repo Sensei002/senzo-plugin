@@ -1,7 +1,7 @@
 {
   "name": "Senzo Plugin",
-  "version": "0.10.1",
-  "description": "Direct movie and TV sources for Senzo. NovaHD, Cno, 4KHDHub, VixSrc and HollyMovieHD all ship enabled. Point the app at this file's raw URL.",
+  "version": "0.11.0",
+  "description": "Direct movie and TV sources for Senzo. NovaHD, Cno, 4KHDHub, CTGMovies, DesiFlix, VixSrc and HollyMovieHD all ship enabled. Point the app at this file's raw URL.",
   "repo": "https://github.com/Sensei002/senzo-plugin",
   "scrapers": [
     {
@@ -44,6 +44,58 @@
       ],
       "logo": "https://www.google.com/s2/favicons?domain=4khdhub.one&sz=128",
       "contentLanguage": [
+        "en"
+      ]
+    },
+    {
+      "id": "ctgmovies",
+      "name": "CTGMovies",
+      "description": "CTGMovies (ctgmovies.com) direct files: the site publishes its catalogue as JSON, so TMDB title -> /api/v1/movies?search=<title> -> the record whose tmdb_id matches -> /api/v1/movies/<slug> is the whole scrape - two requests, 0.4-1.2 s. TV is one request for the entire series: /api/v1/tv/<id> carries every episode of every season with its links already attached (Breaking Bad: 62 episodes in 144 KB), so switching episode costs nothing after the first. No page, no player, no cookie, no Referer. Rows are direct MP4 (x264) and MKV (x265) files on movie.ctgfun.com, ftp.ctgfun.com and dl.ctgfun.com that answer a 1 KB Range GET in 30-110 ms, including a real 4K tier (Deadpool & Wolverine: 2160p WEB-DL, 24 GB). Every file is probed before it is published because the records keep links for releases that were moved off disk and those answer headers and then stall; the MP4 wins a tie inside one tier so the player never gets HEVC when an AVC release of the same height exists.",
+      "version": "1.0.0",
+      "author": "Sensei002",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/ctgmovies.js",
+      "enabled": true,
+      "hasSettings": true,
+      "resources": [
+        "stream"
+      ],
+      "formats": [
+        "mp4",
+        "mkv"
+      ],
+      "logo": "https://www.google.com/s2/favicons?domain=ctgmovies.com&sz=128",
+      "contentLanguage": [
+        "en",
+        "hi"
+      ]
+    },
+    {
+      "id": "desiflix",
+      "name": "DesiFlix",
+      "description": "DesiFlix (manifest.desitvhub.eu.org) direct MKV: a Stremio manifest keyed by IMDb id, so TMDB id -> the record's imdb_id -> /stream/movie/<imdb>.json or /stream/series/<imdb>:<s>:<e>.json is the whole scrape - about 0.4-1.4 s for 3-5 rows. It is the only source here that carries Indian audio (Hindi, Tamil, Dual-Audio, ORG) next to the English release, and every row names its tier (1080p FHD / 720p HD / 540p SD) and its size. The CDN is the weak point: it answers 200 with headers and then stalls the body for releases that were moved (6 of 22 links sampled), so each row is probed for its first kilobyte and dropped when nothing arrives - a header-only check would publish rows that freeze the player. A title whose every mirror stalls returns nothing rather than a dead row; the setting can keep them if you would rather retry later.",
+      "version": "1.0.0",
+      "author": "Sensei002",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/desiflix.js",
+      "enabled": true,
+      "hasSettings": true,
+      "resources": [
+        "stream"
+      ],
+      "formats": [
+        "mkv",
+        "mp4"
+      ],
+      "logo": "https://www.google.com/s2/favicons?domain=desitvhub.eu.org&sz=128",
+      "contentLanguage": [
+        "hi",
         "en"
       ]
     },
