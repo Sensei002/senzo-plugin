@@ -1,6 +1,6 @@
 {
   "name": "Senzo Plugin",
-  "version": "0.10.0",
+  "version": "0.10.1",
   "description": "Direct movie and TV sources for Senzo. NovaHD, Cno, 4KHDHub, VixSrc and HollyMovieHD all ship enabled. Point the app at this file's raw URL.",
   "repo": "https://github.com/Sensei002/senzo-plugin",
   "scrapers": [
@@ -102,7 +102,7 @@
         "tv"
       ],
       "filename": "providers/hollymoviehd.js",
-      "enabled": false,
+      "enabled": true,
       "hasSettings": true,
       "resources": [
         "stream"

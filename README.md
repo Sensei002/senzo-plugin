@@ -35,11 +35,12 @@ https://raw.githubusercontent.com/Sensei002/senzo-plugin/refs/heads/main/manifes
 1. Open **Plugins** in Senzo. The repository is already listed; press **Refresh** only if you
    want the newest manifest immediately after a push here (the app caches it).
 2. Press **Test** on a source to check that it still reaches its site.
-3. `novahd`, `cno`, `4khdhub` and `vixsrc` ship **enabled**; `hollymoviehd` ships
-   **disabled** because it cannot answer a single title until two cookies are pasted into its
-   settings (see [HollyMovieHD](#hollymoviehd-is-the-one-source-that-needs-a-cookie)). Every
-   enabled source is one more site the Plugins page waits on; `4khdhub` is the slowest of them
-   at 2-5 s per lookup (it walks a five-request chain, see
+3. All five ship **enabled**. `hollymoviehd` answers nothing until two cookies are pasted
+   into its settings (see
+   [HollyMovieHD](#hollymoviehd-is-the-one-source-that-needs-a-cookie)) and gives up in ~0.7 s
+   until then; the app refuses to edit a source its manifest has disabled, so it has to ship on.
+   Every enabled source is one more site the Plugins page waits on; `4khdhub` is the slowest of
+   them at 2-5 s per lookup (it walks a five-request chain, see
    [Which sources still work](#which-sources-still-work)), so switch it off if you want the
    fastest possible list.
 
@@ -119,8 +120,9 @@ zone: `hollymoviehd.cc` (the post and the player ajax) and `goodstream.cc` (the 
 playlist). For each one open the host in your browser, DevTools > Network > any request >
 **Copy value** of the `cookie` request header, paste it, and put the `User-Agent` of that same
 browser in the third field. Cookies last a few hours; when the rows stop coming, paste fresh
-ones. The source ships **disabled** so an unconfigured install pays nothing for it - switch it
-on in **Plugins** once the two fields are filled.
+ones. The source ships **enabled** (the app refuses to edit a source its manifest has
+disabled), but it returns nothing in ~0.7 s until both fields are filled, so fill them before
+expecting rows.
 
 The chain it walks is the one the removed scraper could never finish: TMDB title -> the
 WordPress post (`/dune-part-two-2024/`; for TV the season page, then its `/episode/...` post)
