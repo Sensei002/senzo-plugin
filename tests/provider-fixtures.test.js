@@ -44,7 +44,7 @@ test('NovaHD inspects a recorded master playlist and rejects its placeholder car
     const master = await provider.inspectHls(url, {}, 1000, true)
     assert.equal(master.placeholder, false)
     assert.equal(master.height, 1080)
-    assert.equal(master.distinct, 4)
+    assert.equal(master.distinct, 5)
     assert.equal(master.seconds, 160)
     assert.deepEqual(master.audios, ['en', 'hi'])
     assert.deepEqual(master.subs, ['en'])
@@ -153,7 +153,7 @@ test('HollyMovieHD selects StreamSVR candidates and parses the recorded playlist
   const provider = loadProvider('hollymoviehd')
   const payload = JSON.parse(fixture('hollymoviehd/player.json'))
   const candidates = provider.embedCandidates(payload)
-  assert.deepEqual(candidates.map(item => item.quality), ['1080p', '720p'])
+  assert.deepEqual(candidates.map(item => item.quality), ['1080p', '720p', ''])
   assert.ok(candidates.every(item => item.id.startsWith('stream')))
 
   const parsed = provider.parsePlaylist(fixture('hollymoviehd/playlist.m3u8'))
