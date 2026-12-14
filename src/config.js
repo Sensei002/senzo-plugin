@@ -82,7 +82,20 @@ export function buildConfig (query = {}) {
     debug: bool(q.debug, false)
   }
 
-  if (q.novabase) cfg.novahd.base = String(q.novabase).replace(/\/+$/, '')
+  // novabase arrives in a public request query string. Keep host selection under
+  // operator control (NOVAHD_BASE); callers may only adjust a path on that same
+  // origin, never make the server fetch an arbitrary host.
+  if (typeof q.novabase === 'string' && q.novabase) {
+    try {
+      const trusted = new URL(env.novahd.base)
+      const requested = new URL(q.novabase, trusted)
+      if (requested.origin === trusted.origin && !requested.username && !requested.password) {
+        requested.search = ''
+        requested.hash = ''
+        cfg.novahd.base = requested.href.replace(/\/+$/, '')
+      }
+    } catch { /* ignore untrusted or malformed per-request host overrides */ }
+  }
   if (q.tmdbkey) cfg.tmdbKey = String(q.tmdbkey)
   if (q.idkey || q.filmotkey) cfg.idsKey = String(q.idkey || q.filmotkey)
 

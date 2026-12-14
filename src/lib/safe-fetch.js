@@ -146,7 +146,9 @@ async function resolvePublicAddresses (hostname, timeout) {
     if (!records.length || records.some(record => !isPublicIp(record.address))) {
       throw new SafeFetchError('Hostname resolves to a private or reserved address', 'UNSAFE_TARGET')
     }
-    return records
+    // Prefer IPv4 where both families are available; many hosted app
+    // environments do not have reliable outbound IPv6 connectivity.
+    return records.sort((a, b) => a.family === b.family ? 0 : a.family === 4 ? -1 : 1)
   } catch (error) {
     if (error instanceof SafeFetchError) throw error
     throw new SafeFetchError('Unable to resolve upstream hostname', 'DNS_ERROR')
