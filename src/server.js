@@ -15,8 +15,7 @@ const BASE_MANIFEST = {
   id: 'community.senzo-plugin',
   version,
   name: 'Senzo Plugin',
-  description: 'Direct movie & TV HLS streams scraped from NovaHD, with multi-audio and subtitles. ' +
-    'Install in Stremio or Senzo.',
+  description: 'Direct movie and TV streams from seven configurable Senzo scraper providers. Install in Stremio or Senzo.',
   transportInterface: 'http',
   resources: ['catalog', 'stream'],
   types: ['movie', 'series'],
@@ -47,7 +46,7 @@ function manifestFor (cfg) {
   return {
     ...BASE_MANIFEST,
     id: `community.senzo-plugin.${cfg.providers.join('.')}`,
-    name: `Senzo Plugin${cfg.providers.length !== PROVIDER_IDS.length ? ` (${cfg.providers.map(label).join(' + ')})` : ''}`,
+    name: `Senzo Plugin${cfg.providers.length === 1 ? ` (${cfg.providers.map(label).join(' + ')})` : ''}`,
     resources: catalogs.length ? ['catalog', 'stream'] : ['stream'],
     catalogs,
     logo: `${env.novahd.base}/favicon.ico`

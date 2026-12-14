@@ -140,6 +140,45 @@ test('NovaHD getStreams executes the TV source API flow and returns normalized H
   }, { verify: false, maxServers: 8 })
 })
 
+
+test('NovaHD getStreams verifies a successful premium master and returns it for alternate audio tracks', async () => {
+  const masterUrl = 'https://media.example.invalid/novahd/premium-master.m3u8'
+  await withMockedFetch(async (url, options) => {
+    if (url.hostname === 'novahd.cc' && url.pathname === '/api/play/premium') {
+      const body = JSON.parse(options.body)
+      assert.equal(body.type, 'movie')
+      assert.equal(body.tmdbId, 157336)
+      return json({
+        servable: true,
+        manifestUrl: masterUrl,
+        runtimeSec: 7200,
+        codec: 'hevc',
+        sourceTier: 'premium'
+      })
+    }
+    if (url.hostname === 'media.example.invalid' && url.pathname === '/novahd/premium-master.m3u8') {
+      assert.equal(options.headers.Range, 'bytes=0-65535')
+      return text(fixture('novahd/master.m3u8'), 200, {
+        'content-type': 'application/vnd.apple.mpegurl'
+      })
+    }
+    if (url.hostname === 'novahd.cc' && url.pathname === '/api/sources') {
+      return json({ sources: [], subtitles: [] })
+    }
+    throw new Error('Unexpected NovaHD premium request: ' + url.href)
+  }, async requests => {
+    const provider = loadProvider('novahd')
+    const rows = await provider.getStreams(157336, 'movie')
+    assert.equal(rows.length, 1)
+    assert.equal(rows[0].url, masterUrl)
+    assert.equal(rows[0].quality, '1080p')
+    assert.equal(rows[0].format, 'hls')
+    assert.match(rows[0].title, /HEVC/)
+    assert.match(rows[0].title, /audio/)
+    assert.equal(requests.length, 3)
+  }, { maxQualities: 3 })
+})
+
 test('4KHDHub getStreams follows TMDB, search, release, gateway, host and file-probe hops', async () => {
   await withMockedFetch(async url => {
     if (url.hostname === 'raw.githubusercontent.com') {
@@ -202,6 +241,7 @@ test('CTGMovies getStreams resolves TMDB movie and TV records into playable rows
     if (url.hostname === 'ctgmovies.com' && url.pathname === '/api/v1/tv/breaking-bad') {
       return text(fixture('ctgmovies/series-record.json'), 200, { 'content-type': 'application/json' })
     }
+    if (url.hostname === 'files.example.invalid') return media()
     throw new Error('Unexpected CTGMovies request: ' + url.href)
   }, async requests => {
     const provider = loadProvider('ctgmovies')
@@ -215,7 +255,7 @@ test('CTGMovies getStreams resolves TMDB movie and TV records into playable rows
     assert.equal(episodeRows.length, 2)
     assert.ok(episodeRows.every(row => row.url.includes('s01e03')))
     assert.ok(requests.some(r => r.url.pathname === '/api/v1/tv/breaking-bad'))
-  }, { verify: false })
+  })
 })
 
 test('DesiFlix getStreams resolves IMDb manifests and verifies movie and episode files', async () => {
