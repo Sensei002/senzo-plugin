@@ -10,6 +10,7 @@
   "scripts": {
     "start": "node src/index.js",
     "dev": "node --watch src/index.js",
+    "test": "node --test",
     "selftest": "node scripts/selftest.js",
     "manifest": "node scripts/print-manifest.js",
     "test:nuvio": "node scripts/nuvio-selftest.cjs",
