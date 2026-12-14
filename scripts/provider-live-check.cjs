@@ -98,7 +98,7 @@ function writeSummary (rows) {
   const rows = [];
   for (const id of IDS) {
     if (id === 'hollymoviehd' &&
-        (!globalThis.SCRAPER_SETTINGS.cookies || !globalThis.SCRAPER_SETTINGS.streamCookies)) {
+        (!globalThis.SCRAPER_SETTINGS.cookies || !globalThis.SCRAPER_SETTINGS.streamCookies || !globalThis.SCRAPER_SETTINGS.userAgent)) {
       rows.push({
         provider: id, sample: 'credentials', streams: 0, durationMs: 0, ok: true, skipped: true
       });

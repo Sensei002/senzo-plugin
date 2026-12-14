@@ -158,11 +158,11 @@ function createProvider (id, definition) {
     },
     async ping () {
       if (id === 'hollymoviehd' &&
-          (!scraperSettings.cookies || !scraperSettings.streamCookies)) {
+          (!scraperSettings.cookies || !scraperSettings.streamCookies || !scraperSettings.userAgent)) {
         return {
           ok: false,
           configured: false,
-          note: 'requires HOLLY_COOKIES and HOLLY_STREAM_COOKIES'
+          note: 'requires HOLLY_COOKIES, HOLLY_STREAM_COOKIES and HOLLY_UA'
         }
       }
       try {
