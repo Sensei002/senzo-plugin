@@ -2,59 +2,60 @@
 //
 //   GET /proxy?u=<media-url>&s=<sig>&h=<b64url headers>
 //
-// * rewrites nested HLS playlists so every segment comes back through here
-// * re-attaches the headers the CDN demands (Referer / Cookie / UA)
-// * refuses anything that is not in `.m3u8 / .ts / .mp4 / signed` form
+// HLS playlists are rewritten so nested playlists, segments and subtitle tracks
+// also pass through the signed proxy. Upstream redirects are manually checked,
+// DNS-pinned to public IPs, and streamed with an idle timeout.
+import { pipeline } from 'node:stream/promises'
 import { sign, encodeHeaders, decodeHeaders, verify } from '../lib/sign.js'
+import { fetchSafe } from '../lib/safe-fetch.js'
 import { isHlsPlaylist, rewriteHls } from '../lib/playlist.js'
 import { logger } from '../log.js'
 import { env } from '../config.js'
 
 const log = logger('proxy')
-// Applies to connect + first byte only; a long media stream is left alone once
-// the response headers are in.
 const UPSTREAM_TIMEOUT = 30000
-const HOP_BY_HOP = /^(connection|keep-alive|proxy-|transfer-encoding|upgrade|content-encoding|content-length|$)/i
+const MAX_PLAYLIST_BYTES = 2 * 1024 * 1024
+const HOP_BY_HOP = new Set([
+  'connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization',
+  'proxy-connection', 'te', 'trailer', 'transfer-encoding', 'upgrade'
+])
 
-function allowedUrl (raw) {
-  let url
-  try { url = new URL(raw) } catch { return null }
-  if (!/^https?:$/.test(url.protocol)) return null
-  return url
-}
-
-/** Build a proxy URL for a media URL + headers (used when building stream objects). */
+/** Build a signed proxy URL for a media URL + headers. */
 export function proxyUrl (req, url, headers) {
   const base = publicBase(req)
   const q = new URLSearchParams({ u: url, s: sign(url, headers) })
   const h = encodeHeaders(headers)
   if (h) q.set('h', h)
-  return `${base}/proxy?${q}`
+  return base + '/proxy?' + q
 }
 
 export function publicBase (req) {
   if (env.publicUrl) return env.publicUrl
   const proto = req.headers['x-forwarded-proto'] || req.protocol || 'http'
-  return `${proto}://${req.get('host')}`
+  return proto + '://' + req.get('host')
 }
 
 export function attachProxyRoutes (app) {
   app.get('/proxy', async (req, res) => {
-    const target = allowedUrl(req.query.u)
-    if (!target) return res.status(400).json({ error: 'bad url' })
-
-    const headers = decodeHeaders(req.query.h)
-    const h = req.query.h || ''
-    if (!verify(target.href, Object.keys(headers).length ? headers : null, req.query.s)) {
-      // Allow unsigned requests for hosts we ship as providers (no headers), so
-      // manual testing / players that strip query params still work.
-      if (Object.keys(headers).length || !isProviderHost(target.hostname)) {
-        log.warn('rejected unsigned proxy hit', target.hostname)
-        return res.status(403).json({ error: 'bad signature' })
-      }
+    const rawUrl = typeof req.query.u === 'string' ? req.query.u : ''
+    let target
+    try { target = new URL(rawUrl) } catch { return res.status(400).json({ error: 'bad url' }) }
+    if (target.protocol !== 'http:' && target.protocol !== 'https:') {
+      return res.status(400).json({ error: 'bad url' })
     }
 
-    const range = req.headers.range
+    const headerToken = typeof req.query.h === 'string' ? req.query.h : ''
+    if (headerToken.length > 16384 || (req.query.h && !headerToken)) {
+      return res.status(400).json({ error: 'bad headers' })
+    }
+    const headers = decodeHeaders(headerToken)
+    const signature = typeof req.query.s === 'string' ? req.query.s : ''
+    if (!verify(target.href, Object.keys(headers).length ? headers : null, signature)) {
+      log.warn('rejected unsigned or invalid proxy hit', target.hostname)
+      return res.status(403).json({ error: 'bad signature' })
+    }
+
+    const range = typeof req.headers.range === 'string' ? req.headers.range : ''
     const fetchHeaders = {
       'user-agent': env.ua,
       accept: '*/*',
@@ -62,75 +63,89 @@ export function attachProxyRoutes (app) {
       ...(range ? { range } : {})
     }
 
+    const controller = new AbortController()
+    const onClientClose = () => {
+      if (!res.writableEnded) controller.abort(new Error('client disconnected'))
+    }
+    res.once('close', onClientClose)
+
     let upstream
-    const ctrl = new AbortController()
-    const timer = setTimeout(() => ctrl.abort(), UPSTREAM_TIMEOUT)
     try {
-      upstream = await fetch(target.href, { headers: fetchHeaders, redirect: 'follow', signal: ctrl.signal })
-    } catch (err) {
-      log.warn('fetch failed', target.hostname, err?.message)
-      const timedOut = ctrl.signal.aborted
-      return res.status(timedOut ? 504 : 502).json({
-        error: timedOut ? 'upstream timeout' : 'upstream unreachable',
-        detail: String(err?.message || '')
+      upstream = await fetchSafe(target.href, {
+        headers: fetchHeaders,
+        signal: controller.signal,
+        timeout: UPSTREAM_TIMEOUT
+      })
+
+      const contentType = upstream.headers['content-type'] || ''
+      const finalPath = new URL(upstream.url).pathname
+      const isHls = isHlsPlaylist('', String(contentType)) || /\.m3u8$/i.test(finalPath)
+
+      if (isHls) {
+        const text = await readLimitedText(upstream.body, MAX_PLAYLIST_BYTES)
+        if (!/#EXTM3U/.test(text)) {
+          return res.status(502).json({ error: 'not a playlist' })
+        }
+        const base = publicBase(req)
+        const encodedHeaders = headerToken ? '&h=' + headerToken : ''
+        const toProxy = url => base + '/proxy?u=' + encodeURIComponent(url) +
+          '&s=' + sign(url, headers) + encodedHeaders
+        const rewritten = rewriteHls(text, upstream.url, toProxy)
+        res.writeHead(upstream.status, {
+          'Content-Type': 'application/vnd.apple.mpegurl',
+          'Access-Control-Allow-Origin': '*',
+          'Cache-Control': 'no-store'
+        })
+        return res.end(rewritten)
+      }
+
+      res.writeHead(upstream.status, pickHeaders(upstream.headers, range))
+      await pipeline(upstream.body, res)
+    } catch (error) {
+      if (res.headersSent) {
+        res.destroy()
+        return
+      }
+      const timedOut = error?.code === 'UPSTREAM_TIMEOUT'
+      const rejected = error?.code === 'UNSAFE_TARGET'
+      const status = rejected ? 403 : timedOut ? 504 : 502
+      log.warn('upstream failed', target.hostname, error?.code || error?.name || 'error')
+      return res.status(status).json({
+        error: rejected ? 'upstream target rejected' : timedOut ? 'upstream timeout' : 'upstream unreachable'
       })
     } finally {
-      clearTimeout(timer)
-    }
-
-    const contentType = upstream.headers.get('content-type') || ''
-    const isHls = isHlsPlaylist('', contentType) || /\.m3u8($|\?)/i.test(target.pathname)
-
-    if (isHls) {
-      const text = await upstream.text().catch(() => '')
-      if (!/#EXTM3U/.test(text)) return res.status(502).json({ error: 'not a playlist' })
-      const base = publicBase(req)
-      // Segments/variants must come back through us *with* a fresh signature,
-      // otherwise the browser player gets 403 on the very first segment.
-      const toProxy = url => `${base}/proxy?u=${encodeURIComponent(url)}&s=${sign(url, headers)}${h ? `&h=${h}` : ''}`
-      const rewritten = rewriteHls(text, upstream.url || target.href, toProxy)
-      res.writeHead(upstream.status || 200, {
-        'Content-Type': 'application/vnd.apple.mpegurl',
-        'Access-Control-Allow-Origin': '*',
-        'Cache-Control': 'no-store'
-      })
-      return res.end(rewritten)
-    }
-
-    res.writeHead(upstream.status || 200, pickHeaders(upstream.headers, range))
-    if (!upstream.body) return res.end()
-    const abort = () => upstream.body.cancel?.().catch(() => {})
-    req.on('close', abort)
-    try {
-      for await (const chunk of upstream.body) res.write(chunk)
-      res.end()
-    } catch (err) {
-      log.debug('stream ended early', err?.message)
-      res.destroy()
+      res.off('close', onClientClose)
+      upstream?.cleanup?.()
     }
   })
 }
 
-function pickHeaders (headers, range) {
-  const out = { 'Accept-Ranges': 'bytes', 'Cache-Control': 'no-store' }
-  for (const [k, v] of headers.entries?.() || []) {
-    if (HOP_BY_HOP.test(k)) continue
-    out[k] = v
+async function readLimitedText (stream, maxBytes) {
+  const chunks = []
+  let size = 0
+  for await (const chunk of stream) {
+    size += chunk.length
+    if (size > maxBytes) {
+      stream.destroy()
+      const error = new Error('Playlist is too large')
+      error.code = 'BODY_TOO_LARGE'
+      throw error
+    }
+    chunks.push(chunk)
   }
-  if (range && !out['Content-Range']) delete out['Content-Length']
-  return out
+  return Buffer.concat(chunks).toString('utf8')
 }
 
-const PROVIDER_HOSTS = [
-  'novahd.cc', 'tmdb.org',
-  // NovaHD's real delivery CDN (API-play manifests live here)
-  'edgemaster.site', 'minicdn.online',
-  // the /api/sources ladders are handed out on signed cloudflare workers
-  'workers.dev'
-]
-
-export function isProviderHost (hostname = '') {
-  return PROVIDER_HOSTS.some(h => hostname === h || hostname.endsWith('.' + h))
+function pickHeaders (headers, range) {
+  const out = { 'Accept-Ranges': 'bytes', 'Cache-Control': 'no-store' }
+  const connectionTokens = new Set(String(headers.connection || '').split(',').map(s => s.trim().toLowerCase()).filter(Boolean))
+  for (const [key, value] of Object.entries(headers)) {
+    const name = key.toLowerCase()
+    if (HOP_BY_HOP.has(name) || connectionTokens.has(name) || name === 'set-cookie') continue
+    out[name] = value
+  }
+  if (range && !out['content-range']) delete out['content-length']
+  return out
 }
 
 export { sign, encodeHeaders }

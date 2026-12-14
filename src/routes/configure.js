@@ -27,7 +27,13 @@ function providerCards () {
 }
 
 const HINTS = {
-  novahd: 'direct HLS + subtitles from the site JSON API - no config needed'
+  novahd: 'direct HLS + subtitles from the site JSON API',
+  cno: 'sealed HLS master and verified quality ladder',
+  '4khdhub': 'movie-only direct 4K/1080p/720p downloads',
+  ctgmovies: 'direct MP4/MKV movies and TV episodes',
+  desiflix: 'direct streams with Indian-language audio options',
+  vixsrc: 'HLS fallback with a validated quality ladder',
+  hollymoviehd: 'cookie-backed HLS; requires server environment credentials'
 }
 
 export function configurePage (req) {

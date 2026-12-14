@@ -1,19 +1,21 @@
 {
   "name": "senzo-plugin",
   "version": "0.9.0",
-  "description": "Local scrapers for Senzo plus a Stremio addon server for NovaHD.",
+  "description": "Local Senzo scrapers plus an optional multi-provider Stremio addon server.",
   "type": "module",
   "main": "src/index.js",
   "engines": {
-    "node": ">=18.17"
+    "node": ">=22.0.0"
   },
   "scripts": {
     "start": "node src/index.js",
     "dev": "node --watch src/index.js",
+    "test": "node --test",
     "selftest": "node scripts/selftest.js",
     "manifest": "node scripts/print-manifest.js",
     "test:nuvio": "node scripts/nuvio-selftest.cjs",
-    "test:addon": "node scripts/selftest.js"
+    "test:addon": "node scripts/selftest.js",
+    "health:providers": "node scripts/provider-live-check.cjs"
   },
   "keywords": [
     "stremio",

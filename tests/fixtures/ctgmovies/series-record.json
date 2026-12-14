@@ -1,0 +1,13 @@
+{
+  "id":1396,
+  "title":"Breaking Bad",
+  "episodes":[
+    {"season_number":1,"episode_number":2,"links":[
+      {"quality":"720p WEB-DL","url":"https://files.example.invalid/breaking-bad-s01e02.mp4"}
+    ]},
+    {"season_number":1,"episode_number":3,"links":[
+      {"quality":"1080p WEB-DL x264","url":"https://files.example.invalid/breaking-bad-s01e03.mp4"},
+      {"quality":"1080p WEB-DL x265","url":"https://files.example.invalid/breaking-bad-s01e03.mkv"}
+    ]}
+  ]
+}

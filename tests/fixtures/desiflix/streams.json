@@ -1,0 +1,9 @@
+{
+  "streams":[
+    {"title":"720p HD Audio: Tamil 💾 1.20 GB","url":"https://cdn.example.invalid/film-720.mkv"},
+    {"title":"1080p FHD Audio: Hindi + English 💾 2.00 GB Server 2","url":"https://cdn.example.invalid/film-1080-dual.mkv"},
+    {"title":"1080p duplicate mirror","url":"https://cdn.example.invalid/film-1080-dual.mkv"},
+    {"title":"4K not-web-ready","url":"https://cdn.example.invalid/not-web-ready.mkv","behaviorHints":{"notWebReady":true}},
+    {"title":"invalid page","url":"not-a-valid-media-url"}
+  ]
+}

@@ -1,9 +1,23 @@
 // Runtime configuration: environment defaults, overridable per-request through
 // the query string of /manifest.json (that is how Stremio stores addon config).
-export const PROVIDER_IDS = ['novahd']
+export const PROVIDER_IDS = [
+  'novahd',
+  'cno',
+  '4khdhub',
+  'ctgmovies',
+  'desiflix',
+  'vixsrc',
+  'hollymoviehd'
+]
 
 export const PROVIDER_LABELS = {
-  novahd: 'NovaHD'
+  novahd: 'NovaHD',
+  cno: 'Cno',
+  '4khdhub': '4KHDHub',
+  ctgmovies: 'CTGMovies',
+  desiflix: 'DesiFlix',
+  vixsrc: 'VixSrc',
+  hollymoviehd: 'HollyMovieHD'
 }
 
 const num = (v, def) => {
@@ -39,6 +53,8 @@ function normalizeProviders (list) {
 export const env = {
   port: num(process.env.PORT, 7000),
   publicUrl: (process.env.PUBLIC_URL || '').replace(/\/+$/, ''),
+  // Keep NovaHD as the backwards-compatible default. Opt into the other local
+  // scrapers with PROVIDERS or select them in /configure.
   providers: normalizeProviders(csv(process.env.PROVIDERS, 'novahd')),
   maxStreams: num(process.env.MAX_STREAMS, 12),
   providerTimeout: num(process.env.PROVIDER_TIMEOUT, 9000),
@@ -50,8 +66,6 @@ export const env = {
   useProxy: (process.env.USE_PROXY || 'auto').toLowerCase(),
   externalUrls: bool(process.env.EXTERNAL_URLS, true),
   ua: process.env.UA || 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
-  // Optional: TMDB v3 key (imdb->tmdb fallback) and filmot key (tmdb->imdb, used
-  // by catalogs). The addon works without either.
   tmdbKey: process.env.TMDB_API_KEY || process.env.TMDB_KEY || '',
   idsKey: process.env.FILMOT_API_KEY || process.env.SENZO_IDS_KEY || '',
   novahd: {
@@ -72,17 +86,29 @@ export function buildConfig (query = {}) {
     ...structuredCloneLite(env),
     providers: normalizeProviders(csv(q.providers, env.providers.join(','))),
     maxStreams: num(q.maxstreams ?? q.max, env.maxStreams),
-    providerTimeout: num(q.timeout, env.providerTimeout),
+    providerTimeout: num(q.timeout ?? q.t, env.providerTimeout),
     externalUrls: bool(q.external ?? q.externalurl, env.externalUrls),
     useProxy: String(q.proxy ?? env.useProxy).toLowerCase(),
     qualityFilter: (q.quality || 'all').toLowerCase(),
-    // 'tmdb' (default, offline-friendly) | 'imdb' (filmot hop per catalog item)
     idMode: (q.idmode || process.env.ID_MODE || 'tmdb').toLowerCase(),
     languageFilter: (q.language || q.lang || 'all').toLowerCase(),
     debug: bool(q.debug, false)
   }
 
-  if (q.novabase) cfg.novahd.base = String(q.novabase).replace(/\/+$/, '')
+  // novabase arrives in a public request query string. Keep host selection under
+  // operator control (NOVAHD_BASE); callers may only adjust a path on that same
+  // origin, never make the server fetch an arbitrary host.
+  if (typeof q.novabase === 'string' && q.novabase) {
+    try {
+      const trusted = new URL(env.novahd.base)
+      const requested = new URL(q.novabase, trusted)
+      if (requested.origin === trusted.origin && !requested.username && !requested.password) {
+        requested.search = ''
+        requested.hash = ''
+        cfg.novahd.base = requested.href.replace(/\/+$/, '')
+      }
+    } catch { /* ignore untrusted or malformed per-request host overrides */ }
+  }
   if (q.tmdbkey) cfg.tmdbKey = String(q.tmdbkey)
   if (q.idkey || q.filmotkey) cfg.idsKey = String(q.idkey || q.filmotkey)
 

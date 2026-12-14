@@ -1,0 +1,15 @@
+#EXTM3U
+#EXT-X-VERSION:3
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",NAME="English",LANGUAGE="en",DEFAULT=YES
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",NAME="Hindi",LANGUAGE="hi"
+#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="English",LANGUAGE="en",URI="subs/en.m3u8"
+#EXT-X-STREAM-INF:BANDWIDTH=8500000,RESOLUTION=1920x1080
+variants/1080/index.m3u8
+#EXTINF:40.0,
+segments/seg-001.ts
+#EXTINF:40.0,
+segments/seg-002.ts
+#EXTINF:40.0,
+segments/seg-003.ts
+#EXTINF:40.0,
+segments/seg-004.ts

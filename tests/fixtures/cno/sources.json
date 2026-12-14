@@ -1,0 +1,8 @@
+[
+  {"kind":"hls","has":true,"src":"https://media.example.invalid/own/master.m3u8","name":"Dedicated","group":"dedicated","quality":"4K"},
+  {"kind":"hls","has":true,"src":"https://media.example.invalid/external/master.m3u8","name":"Server 1","group":"external","quality":"FHD"},
+  {"kind":"hls","has":true,"src":"https://media.example.invalid/external/duplicate.m3u8","name":"Server 1","group":"external","quality":"HD"},
+  {"kind":"hls","has":false,"src":"https://media.example.invalid/dead/master.m3u8","name":"Server 2","quality":"1080p"},
+  {"kind":"mp4","has":true,"src":"https://media.example.invalid/file.mp4","name":"Server 3","quality":"1080p"},
+  {"kind":"hls","has":true,"src":"https://media.example.invalid/server-2/master.m3u8","name":"Server 2","quality":"HD"}
+]

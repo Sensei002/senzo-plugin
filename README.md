@@ -260,10 +260,12 @@ check. Measured with `npm run test:nuvio`: 0.6-1.8s per title.
 
 ## Run the addon server (Stremio)
 
-The NovaHD scraper exposed as a real HTTP addon (Stremio/Senzo URL install), with extra
-machinery a local scraper can't have: catalogs, quality ranking/dedupe, timeouts, cache and a
-signed HLS proxy that attaches the `Referer`/`Origin` that NovaHD's CDN demands. The addon
-server still serves **NovaHD only** — `4khdhub`, `cno` and `vixsrc` are local-scraper only.
+The same seven scraper providers can also run through this HTTP addon (Stremio/Senzo URL install).
+The server adds provider orchestration, quality ranking/deduplication, timeouts, an in-memory
+cache and a signed HLS/header proxy. NovaHD remains the backwards-compatible default; the
+other six providers can be enabled in `/configure` or through `PROVIDERS`. 4KHDHub is
+movie-only. HollyMovieHD needs its two Cloudflare-cleared cookies and matching user-agent in
+the server environment (see `.env.example`).
 
 ```bash
 cd senzo-plugin
@@ -282,6 +284,20 @@ curl http://127.0.0.1:7000/catalog/movie/senzo_trending.json
 npm run selftest        # hits every endpoint and plays one segment through /proxy
 ```
 
+### Provider selection and server-side credentials
+
+Use `/configure` to select any combination of providers, or set
+`PROVIDERS=novahd,cno,ctgmovies`. The addon resolves incoming IMDb/TMDB ids before dispatching
+to each local scraper and converts its results into standard Stremio stream objects. The
+default remains `PROVIDERS=novahd` so existing deployments do not unexpectedly start making
+six additional third-party requests.
+
+HollyMovieHD's two cookie values must be supplied as server environment variables
+(`HOLLY_COOKIES`, `HOLLY_STREAM_COOKIES`) along with `HOLLY_UA`. Keep them in the host's
+secret manager; do not put them in public install URLs. `SCRAPER_VERIFY`, `SCRAPER_BUDGET_MS`,
+`CNO_MAX_SERVERS`, `DESIFLIX_KEEP_UNVERIFIED` and `HOLLY_MAX_QUALITIES` tune the
+server-side local-scraper adapters.
+
 ### Query-string configuration (the app stores it inside the install URL)
 
 | key | default | meaning |
@@ -290,13 +306,19 @@ npm run selftest        # hits every endpoint and plays one segment through /pro
 | `quality` | `all` | `4k` / `1080p` / `720p` … filter |
 | `maxstreams` | `12` | hard cap per response |
 | `proxy` | `auto` | `auto` = only streams needing headers, `on` = all, `off` = never |
-| `t` | `9000` | per-provider timeout (ms) |
+| `timeout` | `9000` | per-provider timeout (ms) |
 | `external` | `true` | include `externalUrl` (open-in-browser) entries |
 | `nocache` | `false` | bypass the in-memory cache |
 | `debug` | `false` | extra debug stream + `LOG_LEVEL=debug` |
 | `idmode` | `tmdb` | catalog ids as `tmdb:<id>` (fast) or `imdb` via filmot |
 
 Provider-specific env vars are documented in [.env.example](.env.example).
+
+The addon runs on Node.js 22 or newer. CI checks Node.js 22, 24 and 26. The optional
+[Provider Live Health](.github/workflows/provider-live-health.yml) workflow runs weekly and
+on manual dispatch; it is deliberately separate from required CI so third-party outages do
+not block code changes. HollyMovieHD is skipped by live checks until both cookie secrets and
+the matching user-agent are configured.
 
 ## Adding a website
 
