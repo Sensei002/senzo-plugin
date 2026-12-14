@@ -6,6 +6,12 @@ import { makeStream } from '../lib/streams.js'
 const require = createRequire(import.meta.url)
 
 const DEFINITIONS = {
+  cno: {
+    label: 'Cno',
+    homepage: 'https://cno.to',
+    supports: ['movie', 'series'],
+    description: 'Sealed HLS masters with verified resolution ladders.'
+  },
   '4khdhub': {
     label: '4KHDHub',
     homepage: 'https://4khdhub.one',
@@ -24,12 +30,6 @@ const DEFINITIONS = {
     homepage: 'https://manifest.desitvhub.eu.org',
     supports: ['movie', 'series'],
     description: 'IMDb-keyed direct streams with audio and file-size labels.'
-  },
-  cno: {
-    label: 'Cno',
-    homepage: 'https://cno.to',
-    supports: ['movie', 'series'],
-    description: 'Sealed HLS masters with verified resolution ladders.'
   },
   vixsrc: {
     label: 'VixSrc',

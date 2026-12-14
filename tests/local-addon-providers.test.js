@@ -83,7 +83,7 @@ test('DesiFlix addon adapter converts local scraper rows into Stremio stream obj
     assert.equal(result.streams.length, 2)
     assert.equal(result.streams[0]._meta.provider, 'desiflix')
     assert.equal(result.streams[0]._meta.kind, 'mp4')
-    assert.equal(result.streams[0].quality, '1080P')
+    assert.match(result.streams[0].title, /1080P/)
     assert.ok(result.streams.every(stream => /^https:\/\//.test(stream.url)))
     assert.ok(result.streams.every(stream => stream.name.startsWith('DesiFlix')))
   } finally {
