@@ -38,17 +38,16 @@
  *     200 with no query at all, and an *empty* ?e= actually 403s, so the token
  *     is stripped rather than forwarded.
  *
- * WHAT IT CANNOT DO, STATED UP FRONT: the site and its player host sit behind a
- * Cloudflare managed challenge. A local scraper cannot run the JS challenge, so
- * both hop-sets need the Cookie header of a browser that has already passed it
- * on this same device and network - cf_clearance is bound to the IP and to the
- * exact user-agent. Two settings fields, one per zone:
+ * AUTHENTICATION: requests are deliberately attempted without cookies first.
+ * Some visitors can open and play the site without a visible challenge, so do
+ * not assume a browser cookie is required. If a request is challenged, optional
+ * per-zone Cookie settings can be supplied by the host app:
  *
- *   hollymoviehd.cc   Cookie  -> the post, the ajax call
- *   goodstream.cc     Cookie  -> the embed POST, the playlist
+ *   hollymoviehd.cc   Cookie -> the post and ajax call
+ *   goodstream.cc     Cookie -> the embed POST and playlist
  *
- * With both in place the whole chain is ~6 requests, ~1.5-2.5 s cold.
- * Without them the scrape returns nothing and says why in the console.
+ * Cookie values are fallback credentials, not a prerequisite for attempting
+ * the provider. A clearance cookie may be tied to the visitor IP and UA.
  *
  * MEDIA HEADERS: every playlist and every segment needs
  *   Referer: https://goodstream.cc/
@@ -551,7 +550,7 @@ function getStreams (tmdbId, mediaType, season, episode) {
   var kind = String(mediaType || '').toLowerCase() === 'tv' ? 'tv' : 'movie';
   var s = settings();
   var maxQ = Math.max(1, Math.min(6, Number(s.maxQualities) || 3));
-  var hasCookie = !!cookieFor('holly');
+  var hasCookie = !!(cookieFor('holly') || cookieFor('stream'));
 
   return new Promise(function (resolveOut) {
     var done = false;
@@ -640,17 +639,14 @@ module.exports = {
   base: BASE,
   onSettings: function () {
     return [
-      { type: 'header', label: 'HollyMovieHD needs a Cloudflare-cleared session' },
+      { type: 'header', label: 'HollyMovieHD — automatic no-cookie test' },
       {
         type: 'paragraph',
-        label: 'Open hollymoviehd.cc and goodstream.cc once in the browser on this device, then copy ' +
-          'the Cookie request header from each one (DevTools > Network > any request > Copy value). ' +
-          'cf_clearance is tied to the IP and to the exact user-agent, so also copy the User-Agent of ' +
-          'that same browser. Cookies last a few hours; when the rows disappear, paste fresh ones.'
+        label: 'The provider first tries HollyMovieHD and its player host without cookies. Leave these fields empty for the first test. Only if the site refuses requests should you add optional Cookie headers from a browser session; if you do, use the matching browser User-Agent.'
       },
-      { type: 'input', key: 'cookies', label: 'hollymoviehd.cc cookie', description: 'cf_clearance=...; __cf_bm=...' },
-      { type: 'input', key: 'streamCookies', label: 'goodstream.cc cookie', description: 'cf_clearance=...; __cf_bm=...' },
-      { type: 'input', key: 'userAgent', label: 'User-Agent', description: 'The browser UA that passed the challenge.' },
+      { type: 'input', key: 'cookies', label: 'Optional hollymoviehd.cc cookie', description: 'Only needed if the site refuses cookie-free requests.' },
+      { type: 'input', key: 'streamCookies', label: 'Optional media-host cookie', description: 'Only needed if the player host refuses cookie-free requests.' },
+      { type: 'input', key: 'userAgent', label: 'Optional matching browser User-Agent', description: 'Only set this when supplying browser cookies.' },
       { type: 'input', key: 'maxQualities', label: 'Max qualities', description: '1-6, best first. Default 3.' },
       { type: 'input', key: 'tmdbApiKey', label: 'TMDB API key (optional)' }
     ];
