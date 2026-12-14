@@ -1,0 +1,10 @@
+#EXTM3U
+#EXT-X-VERSION:3
+#EXTINF:40.0,
+https://media.example.invalid/1080/seg-001.ts
+#EXTINF:40.0,
+https://media.example.invalid/1080/seg-002.ts
+#EXTINF:40.0,
+https://media.example.invalid/1080/seg-003.ts
+#EXTINF:40.0,
+https://media.example.invalid/1080/seg-004.ts

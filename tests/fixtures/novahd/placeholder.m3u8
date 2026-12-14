@@ -1,0 +1,8 @@
+#EXTM3U
+#EXT-X-VERSION:3
+#EXTINF:6.0,
+https://media.example.invalid/unavailable.ts
+#EXTINF:6.0,
+https://media.example.invalid/unavailable.ts
+#EXTINF:6.0,
+https://media.example.invalid/unavailable.ts

@@ -1,0 +1,12 @@
+{
+  "slug":"interstellar",
+  "tmdb_id":157336,
+  "title":"Interstellar",
+  "links":[
+    {"quality":"2160p WEB-DL HEVC","url":"https://files.example.invalid/interstellar-4k.mkv","size_bytes":18000000000},
+    {"quality":"1080p WEB-DL x265","url":"https://files.example.invalid/interstellar-1080-hevc.mkv","size_bytes":7000000000},
+    {"quality":"1080p WEB-DL x264","url":"https://files.example.invalid/interstellar-1080-avc.mp4","size_bytes":6500000000},
+    {"quality":"1080p broken","url":"https://files.example.invalid/moved.mp4","broken":true},
+    {"quality":"720p WEB-DL","url":"https://files.example.invalid/interstellar-720.mp4","size_bytes":1800000000}
+  ]
+}

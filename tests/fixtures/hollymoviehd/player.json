@@ -1,0 +1,7 @@
+{
+  "mq":[
+    {"title":"720p","servers_iframe":{"StreamSVR":"https://goodstream.example.invalid/embed/stream720","Hydrax":"https://hydrax.example.invalid/embed/ignore"}},
+    {"title":"1080p","servers_iframe":{"StreamSVR":"https://goodstream.example.invalid/embed/stream1080"}}
+  ],
+  "servers_iframe":{"StreamSVR":"https://goodstream.example.invalid/embed/stream-default"}
+}
