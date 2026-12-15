@@ -503,8 +503,8 @@ Headerless progressive MP4/MKV sources should remain direct rather than being fo
 the function proxy; this is why `USE_PROXY=auto` is recommended instead of `on`. Large
 progressive streams that require proxying can exceed function duration limits, so they must
 be tested on the actual Vercel plan before being treated as supported. The function is
-configured for a 60-second maximum duration, and provider lookups are bounded by the
-configured provider timeout.
+configured for Vercel Hobby's 300-second Fluid Compute maximum duration, and provider
+lookups are bounded by the configured provider timeout.
 
 Use Vercel Preview deployments to validate provider lookup, HLS playlist rewriting, byte-range
 handling, and actual playback before connecting the API to the website's production environment.
