@@ -126,29 +126,6 @@ function normalizeStream (id, definition, row) {
     streams.push(stream)
   }
 
-  // Browser-owned provider players are a separate delivery mode. Only Holly's
-  // known player origins are accepted; never turn scraper output into an
-  // arbitrary iframe URL. The original media URL remains available as fallback.
-  const browserUrl = String(row?.browserUrl || '')
-  if (id === 'hollymoviehd' && browserUrl) {
-    try {
-      const target = new URL(browserUrl)
-      if (target.protocol === 'https:' && ['hollymoviehd.cc', 'goodstream.cc'].includes(target.hostname)) {
-        const frame = makeStream({
-          provider: id,
-          kind: 'external',
-          externalUrl: target.href,
-          name,
-          title: title + ' · Browser player',
-          quality,
-          extra: { via: definition.label }
-        })
-        frame.format = 'embed'
-        streams.push(frame)
-      }
-    } catch { /* Ignore malformed browser player URLs. */ }
-  }
-
   return streams
 }
 
