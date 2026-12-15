@@ -214,4 +214,4 @@ export const localProviders = Object.fromEntries(
   Object.entries(DEFINITIONS).map(([id, definition]) => [id, createProvider(id, definition)])
 )
 
-export { DEFINITIONS as LOCAL_PROVIDER_DEFINITIONS }
+export { DEFINITIONS as LOCAL_PROVIDER_DEFINITIONS, normalizeStream }
