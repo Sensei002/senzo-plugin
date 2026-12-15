@@ -395,7 +395,7 @@ function getStreams (tmdbId, mediaType, season, episode, resolvedMeta) {
 
   var knownImdb = resolvedMeta && /^tt[0-9]{6,9}$/.test(String(resolvedMeta.imdb || ''))
     ? { imdb: String(resolvedMeta.imdb), title: resolvedMeta.title || '', year: resolvedMeta.year || '' }
-    : null
+    : null;
 
   // Prefer the IMDb id resolved through SENZO API. The CNO catalog lookup is
   // retained as a fallback for standalone scraper users without this context.
