@@ -165,10 +165,21 @@ var TMDB_KEY = '439c478a771f35c05022f9feabcca01c'; // the public read key 4khdhu
 
 var TMDB_CACHE = {};
 
-function tmdb (tmdbId, kind) {
+function tmdb (tmdbId, kind, resolvedMeta) {
   var id = String(tmdbId || '').match(/\d+/);
   if (!id) return Promise.resolve(null);
   var memo = kind + ':' + id[0];
+  var resolvedTitle = String(resolvedMeta && resolvedMeta.title || '').trim()
+  if (resolvedTitle) {
+    var resolved = {
+      title: resolvedTitle,
+      alt: String(resolvedMeta.originalTitle || resolvedTitle),
+      year: String(resolvedMeta.year || ''),
+      imdb: String(resolvedMeta.imdb || '')
+    }
+    TMDB_CACHE[memo] = resolved
+    return Promise.resolve(resolved)
+  }
   if (TMDB_CACHE[memo]) return Promise.resolve(TMDB_CACHE[memo]);
   var path = kind === 'tv' ? 'tv' : 'movie';
   var key = String(settings().tmdbApiKey || '').trim() || TMDB_KEY;
@@ -546,7 +557,7 @@ function findPost (meta, kind, season, episode) {
 
 /* ---- main ---- */
 
-function getStreams (tmdbId, mediaType, season, episode) {
+function getStreams (tmdbId, mediaType, season, episode, resolvedMeta) {
   var kind = String(mediaType || '').toLowerCase() === 'tv' ? 'tv' : 'movie';
   var s = settings();
   var maxQ = Math.max(1, Math.min(6, Number(s.maxQualities) || 3));
@@ -567,7 +578,7 @@ function getStreams (tmdbId, mediaType, season, episode) {
       resolveOut(rows || []);
     }
 
-    tmdb(tmdbId, kind).then(function (meta) {
+    tmdb(tmdbId, kind, resolvedMeta).then(function (meta) {
       if (!meta || !meta.title) return finish([]);
       return findPost(meta, kind, season, episode);
     }).then(function (post) {
