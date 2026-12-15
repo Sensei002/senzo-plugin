@@ -38,6 +38,7 @@ export function makeStream ({
   headers,
   bingeGroup,
   notWebReady,
+  forceProxy = false,
   flags = [],
   extra
 }) {
@@ -49,7 +50,8 @@ export function makeStream ({
       lang: lang || '',
       flags,
       via: extra?.via || '',
-      popcorn: !!extra?.popcorn
+      popcorn: !!extra?.popcorn,
+      forceProxy: forceProxy === true
     }
   }
   if (kind === 'external') st.externalUrl = externalUrl || url
@@ -87,7 +89,8 @@ export function applyProxy (streams, cfg, baseURL) {
     if (s._meta?.kind === 'external' || !s.url) continue
     const headers = s._meta?.headers
     const needsHeaders = !!(headers && Object.keys(headers).length)
-    if (mode !== 'on' && mode !== 'true' && mode !== 'always' && !needsHeaders) continue
+    const force = s._meta?.forceProxy === true
+    if (mode !== 'on' && mode !== 'true' && mode !== 'always' && !needsHeaders && !force) continue
     let via
     try { via = new URL('/proxy', baseURL) } catch { continue }
     via.searchParams.set('u', s.url)
