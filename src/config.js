@@ -20,6 +20,12 @@ export const PROVIDER_LABELS = {
   hollymoviehd: 'HollyMovieHD'
 }
 
+function trimTrailingSlashes (value) {
+  let result = String(value || '')
+  while (result.endsWith('/')) result = result.slice(0, -1)
+  return result
+}
+
 const num = (v, def) => {
   const n = Number(v)
   return Number.isFinite(n) && n >= 0 ? n : def
@@ -69,7 +75,7 @@ export const env = {
   tmdbKey: process.env.TMDB_API_KEY || process.env.TMDB_KEY || '',
   idsKey: process.env.FILMOT_API_KEY || process.env.SENZO_IDS_KEY || '',
   // Reuse SENZO's server-side TMDB proxy; the TMDB token stays in senzo-api.
-  senzoApiBase: (process.env.SENZO_API_BASE_URL || 'https://senzo-api.vercel.app').replace(/\\/+$/, ''),
+  senzoApiBase: trimTrailingSlashes(process.env.SENZO_API_BASE_URL || 'https://senzo-api.vercel.app'),
   novahd: {
     base: (process.env.NOVAHD_BASE || 'https://novahd.cc').replace(/\/+$/, '')
   }
