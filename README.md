@@ -462,28 +462,49 @@ Technical exercise in scraping public pages for personal use. Not affiliated wit
 covered sites; you are responsible for how you use it.
 
 
-## Deploy the HTTP provider service (Render)
+## Deploy the HTTP provider API (Vercel)
 
-SENZO Watch uses the HTTP addon API from this repository; the local scraper manifest alone is
-not a browser playback endpoint. Deploy this service as a **Docker web service** so the signed
-HLS/header proxy can stream playlists and media ranges without running inside a short-lived
-website function.
+SENZO Watch uses this HTTP addon API; the local scraper manifest alone is not a browser
+playback endpoint. The Express application is exported from `src/app.js`, so Vercel deploys
+it as a Node.js Function with Fluid compute. No separate Render service or Docker host is
+required.
 
-1. In Render, choose **New → Blueprint**, connect this repository, and select the
-   `development` branch.
-2. Render reads `render.yaml`, builds the existing `Dockerfile`, and creates the
-   `senzo-plugin` web service in Singapore.
-3. Wait for `/readyz` to pass. Then open `/providers` to confirm the provider adapters are
-   registered. Use `/healthz` for live provider diagnostics (it performs real provider probes).
-4. Copy the service's HTTPS origin into the SENZO website's Vercel Preview environment as
-   `SENZO_PLUGIN_API_URL`. Do not include `/manifest.json` or a trailing route path.
-5. Redeploy the website preview. The Watch player requests streams from this service.
+1. Import `Sensei002/senzo-plugin` into the same Vercel team as the SENZO website.
+2. Set the project root to the repository root and keep the framework as Express (auto-detected).
+3. Set the project environment variables below for Preview first. Use a stable random
+   `SENZO_SECRET` so signed proxy URLs remain valid across function instances and deployments.
+4. Deploy the `development` branch and wait for the preview deployment to become Ready.
+5. Verify `/readyz`, `/providers`, and a sample `/stream/movie/tmdb:550.json` request.
+6. Set the resulting HTTPS origin as `SENZO_PLUGIN_API_URL` in the SENZO website's Preview
+   environment, then redeploy the website preview.
 
-The Blueprint generates a stable `SENZO_SECRET` for signed proxy URLs and enables all seven
-providers. HollyMovieHD is attempted cookie-free first. Only if its upstream refuses the
-server request should you add `HOLLY_COOKIES`, `HOLLY_STREAM_COOKIES`, and the matching
-`HOLLY_UA` in Render's secret environment settings. Never commit cookies to this repository.
+Recommended Vercel environment:
 
-The Blueprint starts on Render's free plan to avoid an unexpected charge while you test the
-integration. Free instances can sleep after inactivity and may have cold starts; upgrade to an
-always-on paid instance if you want dependable playback sessions.
+```env
+NODE_ENV=production
+PROVIDERS=novahd,cno,4khdhub,ctgmovies,desiflix,vixsrc,hollymoviehd
+MAX_STREAMS=24
+PROVIDER_TIMEOUT=12000
+CACHE_TTL_STREAMS=3600000
+USE_PROXY=auto
+EXTERNAL_URLS=false
+SENZO_SECRET=<stable-random-secret>
+```
+
+Keep optional HollyMovieHD cookies (`HOLLY_COOKIES`, `HOLLY_STREAM_COOKIES`) and
+matching `HOLLY_UA` only in Vercel's encrypted environment variables if cookie-free requests
+are refused. Never commit cookies or put them in public install URLs.
+
+### Vercel runtime considerations
+
+The provider API and HLS/header proxy run inside Vercel Function execution limits. HLS
+playlists are rewritten so each segment request is a separate short proxy invocation.
+Headerless progressive MP4/MKV sources should remain direct rather than being forced through
+the function proxy; this is why `USE_PROXY=auto` is recommended instead of `on`. Large
+progressive streams that require proxying can exceed function duration limits, so they must
+be tested on the actual Vercel plan before being treated as supported. The function is
+configured for a 60-second maximum duration, and provider lookups are bounded by the
+configured provider timeout.
+
+Use Vercel Preview deployments to validate provider lookup, HLS playlist rewriting, byte-range
+handling, and actual playback before connecting the API to the website's production environment.
