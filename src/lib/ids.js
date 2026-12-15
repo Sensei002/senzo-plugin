@@ -76,13 +76,14 @@ async function tmdbMetaFromSenzoApi (type, tmdbId) {
   if (cached !== undefined) return cached
 
   try {
-    const base = String(env.senzoApiBase || 'https://senzo-api.vercel.app').replace(/\\/+$/, '')
+    let base = String(env.senzoApiBase || 'https://senzo-api.vercel.app')
+    while (base.endsWith('/')) base = base.slice(0, -1)
     const data = await getJson(`${base}/api/tmdb/${kind}/${encodeURIComponent(String(tmdbId))}`, {
       timeout: 8000, retries: 1, accept: 'json'
     })
     if (!data || typeof data !== 'object') return null
     const candidate = data.imdb_id || data.external_ids?.imdb_id || ''
-    const imdb = /^tt\\d{6,9}$/.test(String(candidate)) ? String(candidate) : null
+    const imdb = /^tt[0-9]{6,9}$/.test(String(candidate)) ? String(candidate) : null
     const name = data.title || data.name || null
     const originalTitle = data.original_title || data.original_name || name
     const year = String(data.release_date || data.first_air_date || '').slice(0, 4) || undefined
