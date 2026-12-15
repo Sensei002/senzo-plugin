@@ -2,6 +2,7 @@ services:
   - type: web
     name: senzo-plugin
     runtime: docker
+    plan: free
     region: singapore
     branch: development
     dockerfilePath: ./Dockerfile
