@@ -97,10 +97,18 @@ function hasBytes (url, ms) {
 var TMDB_CACHE = {};
 
 /** The addon is IMDb-keyed, so the record is fetched for its imdb id. */
-function imdbFor (tmdbId, kind) {
+function imdbFor (tmdbId, kind, resolvedMeta) {
   var id = String(tmdbId || '').match(/\d+/);
   if (!id) return Promise.resolve(null);
   var memo = kind + ':' + id[0];
+  var suppliedImdb = resolvedMeta && String(resolvedMeta.imdb || '')
+  if (/^tt[0-9]{6,9}$/.test(suppliedImdb)) {
+    return Promise.resolve({
+      imdb: suppliedImdb,
+      title: resolvedMeta.title || '',
+      year: String(resolvedMeta.year || '')
+    })
+  }
   if (TMDB_CACHE[memo]) return Promise.resolve(TMDB_CACHE[memo]);
   var path = kind === 'show' ? 'tv' : 'movie';
   var key = String(settings().tmdbApiKey || '').trim() || TMDB_KEY;
@@ -246,13 +254,13 @@ function collect (list, cap, want, settleMs) {
 
 /* ---- getStreams ---- */
 
-function getStreams (tmdbId, mediaType, season, episode) {
+function getStreams (tmdbId, mediaType, season, episode, resolvedMeta) {
   var kind = String(mediaType || '').toLowerCase() === 'tv' ? 'show' : 'movie';
   var opts = settings();
   var verify = opts.verify !== false;
   var keepDead = opts.keepUnverified === true;
 
-  return imdbFor(tmdbId, kind).then(function (meta) {
+  return imdbFor(tmdbId, kind, resolvedMeta).then(function (meta) {
     if (!meta) {
       console.error('[DesiFlix] no IMDb id for TMDB ' + tmdbId);
       return [];
