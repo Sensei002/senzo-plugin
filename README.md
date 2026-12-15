@@ -484,5 +484,6 @@ providers. HollyMovieHD is attempted cookie-free first. Only if its upstream ref
 server request should you add `HOLLY_COOKIES`, `HOLLY_STREAM_COOKIES`, and the matching
 `HOLLY_UA` in Render's secret environment settings. Never commit cookies to this repository.
 
-Use a paid always-on Render instance for dependable playback; free instances can sleep between
-requests and are not suitable for uninterrupted streaming sessions.
+The Blueprint starts on Render's free plan to avoid an unexpected charge while you test the
+integration. Free instances can sleep after inactivity and may have cold starts; upgrade to an
+always-on paid instance if you want dependable playback sessions.
