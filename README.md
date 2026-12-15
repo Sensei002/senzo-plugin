@@ -460,3 +460,29 @@ proxy and Stremio stream objects, `providers/*` return the plain shape the app e
 
 Technical exercise in scraping public pages for personal use. Not affiliated with the
 covered sites; you are responsible for how you use it.
+
+
+## Deploy the HTTP provider service (Render)
+
+SENZO Watch uses the HTTP addon API from this repository; the local scraper manifest alone is
+not a browser playback endpoint. Deploy this service as a **Docker web service** so the signed
+HLS/header proxy can stream playlists and media ranges without running inside a short-lived
+website function.
+
+1. In Render, choose **New → Blueprint**, connect this repository, and select the
+   `development` branch.
+2. Render reads `render.yaml`, builds the existing `Dockerfile`, and creates the
+   `senzo-plugin` web service in Singapore.
+3. Wait for `/readyz` to pass. Then open `/providers` to confirm the provider adapters are
+   registered. Use `/healthz` for live provider diagnostics (it performs real provider probes).
+4. Copy the service's HTTPS origin into the SENZO website's Vercel Preview environment as
+   `SENZO_PLUGIN_API_URL`. Do not include `/manifest.json` or a trailing route path.
+5. Redeploy the website preview. The Watch player requests streams from this service.
+
+The Blueprint generates a stable `SENZO_SECRET` for signed proxy URLs and enables all seven
+providers. HollyMovieHD is attempted cookie-free first. Only if its upstream refuses the
+server request should you add `HOLLY_COOKIES`, `HOLLY_STREAM_COOKIES`, and the matching
+`HOLLY_UA` in Render's secret environment settings. Never commit cookies to this repository.
+
+Use a paid always-on Render instance for dependable playback; free instances can sleep between
+requests and are not suitable for uninterrupted streaming sessions.

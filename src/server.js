@@ -59,12 +59,13 @@ export function createApp () {
   app.disable('x-powered-by')
 
   const RESERVED = new Set(['manifest.json', 'stream', 'catalog', 'metas', 'subtitles',
-    'configure', 'proxy', 'healthz', 'providers', 'favicon.ico'])
+    'configure', 'proxy', 'healthz', 'readyz', 'providers', 'favicon.ico'])
   const RESOURCE_SEGMENTS = new Set(['manifest.json', 'stream', 'catalog', 'metas', 'subtitles'])
   app.use((req, res, next) => {
     res.setHeader('Access-Control-Allow-Origin', '*')
     res.setHeader('Access-Control-Allow-Headers', '*')
     res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS')
+    res.setHeader('Access-Control-Expose-Headers', 'Accept-Ranges, Content-Length, Content-Range, Content-Type')
     // A leading path segment that isn't a known route is the encoded config.
     const segs = req.path.split('/').filter(Boolean)
     const isConfigPath = !!segs[0] && !RESERVED.has(segs[0]) && (RESOURCE_SEGMENTS.has(segs[1]) || segs.length === 1)
@@ -153,6 +154,12 @@ export function createApp () {
     healthCache = { at: Date.now(), value }
     return value
   }
+  // Lightweight liveness/readiness endpoint for Render and container health checks.
+  // Keep provider scrapes on /healthz so routine health checks do not trigger upstream work.
+  app.get('/readyz', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store')
+    res.json({ ok: true, name: 'senzo-plugin', version })
+  })
   app.get('/healthz', async (req, res) => {
     let providers = {}
     try {
@@ -174,7 +181,7 @@ export function createApp () {
   app.get('/providers', (_req, res) => res.json(providerList()))
   attachProxyRoutes(app)
 
-  app.use((_req, res) => res.status(404).json({ errors: [{ code: 'not_found', message: 'senzo-plugin: try /manifest.json, /configure, /healthz, /providers' }] }))
+  app.use((_req, res) => res.status(404).json({ errors: [{ code: 'not_found', message: 'senzo-plugin: try /manifest.json, /configure, /readyz, /healthz, /providers' }] }))
   return app
 }
 

@@ -1,0 +1,27 @@
+services:
+  - type: web
+    name: senzo-plugin
+    runtime: docker
+    region: singapore
+    branch: development
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /readyz
+    autoDeployTrigger: commit
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PROVIDERS
+        value: novahd,cno,4khdhub,ctgmovies,desiflix,vixsrc,hollymoviehd
+      - key: MAX_STREAMS
+        value: "24"
+      - key: PROVIDER_TIMEOUT
+        value: "12000"
+      - key: CACHE_TTL_STREAMS
+        value: "3600000"
+      - key: USE_PROXY
+        value: "on"
+      - key: EXTERNAL_URLS
+        value: "false"
+      - key: SENZO_SECRET
+        generateValue: true
