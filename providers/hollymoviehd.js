@@ -493,6 +493,40 @@ function episodeFrom (seasonHtml, episode) {
   });
 }
 
+function browserPageUrl (meta, kind, season, episode) {
+  var titleSlug = slug(meta && meta.title);
+  if (!titleSlug) return '';
+  if (kind === 'tv') {
+    return BASE + '/series/' + titleSlug + '-season-' + Math.max(1, Number(season) || 1) + '/';
+  }
+  return BASE + '/' + titleSlug + (meta.year ? '-' + meta.year : '') + '/';
+}
+
+function browserPageRow (meta, kind, season, episode) {
+  var url = browserPageUrl(meta, kind, season, episode);
+  if (!url) return null;
+  return {
+    name: PROVIDER + ' · browser player',
+    title: [meta.title, meta.year, 'Open in SENZO player'].filter(Boolean).join(' · '),
+    browserUrl: url,
+    format: 'embed',
+    quality: 'auto',
+    provider: PROVIDER
+  };
+}
+
+function browserEmbedRow (candidate) {
+  if (!candidate || !candidate.id) return null;
+  return {
+    name: PROVIDER + ' · browser player',
+    title: [candidate.quality || 'Auto', 'Open in SENZO player'].join(' · '),
+    browserUrl: PLAY + '/embed/' + encodeURIComponent(candidate.id),
+    format: 'embed',
+    quality: String(candidate.quality || 'auto').toLowerCase(),
+    provider: PROVIDER
+  };
+}
+
 function findPost (meta, kind, season, episode) {
   var guesses = [];
   var names = [meta.title, meta.alt].filter(function (t, i, a) { return t && slug(t) && a.indexOf(t) === i; });
@@ -583,15 +617,17 @@ function getStreams (tmdbId, mediaType, season, episode, resolvedMeta) {
       return findPost(meta, kind, season, episode);
     }).then(function (post) {
       if (!post || post.blocked) {
-        if (post && post.blocked) console.error('[HollyMovieHD] ' + tmdbId + ': Cloudflare refused the post page');
-        else console.error('[HollyMovieHD] ' + tmdbId + ': no post for this title (the site may not carry it)');
-        return finish([]);
+        if (post && post.blocked) console.error('[HollyMovieHD] ' + tmdbId + ': Cloudflare refused the post page; offering a browser-native page candidate');
+        else console.error('[HollyMovieHD] ' + tmdbId + ': no post resolved server-side; offering a browser-native page candidate');
+        var fallback = browserPageRow(meta, kind, season, episode);
+        return finish(fallback ? [fallback] : []);
       }
       return ajax(post, post.url, tmdbId).then(function (payload) {
         var cands = embedCandidates(payload, post.inline).slice(0, maxQ);
         if (!cands.length) {
-          console.error('[HollyMovieHD] ' + tmdbId + ': the player listed no streamsvr embed');
-          return finish([]);
+          console.error('[HollyMovieHD] ' + tmdbId + ': the player listed no streamsvr embed; offering its browser-native page');
+          var pageCandidate = browserPageRow(meta, kind, season, episode);
+          return finish(pageCandidate ? [pageCandidate] : []);
         }
         return Promise.all(cands.map(function (c) {
           return embedSources(c.id).then(function (src) {
@@ -606,6 +642,13 @@ function getStreams (tmdbId, mediaType, season, episode, resolvedMeta) {
           });
         })).then(function (found) {
           var rows = [], seen = {};
+          // The browser can load the provider's own player page in its own
+          // cookie context. Keep one iframe candidate per resolved quality,
+          // then retain the verified HLS row as a SENZO-proxy fallback.
+          (cands || []).forEach(function (candidate) {
+            var frame = browserEmbedRow(candidate);
+            if (frame) rows.push(frame);
+          });
           (found || []).forEach(function (f) {
             if (!f) return;
             var q = f.cand.quality || qualityFromHeight(f.info.height) || 'auto';
