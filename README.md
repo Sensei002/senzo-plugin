@@ -398,7 +398,7 @@ providers/package.json        "type":"commonjs" so Node can require it (root pkg
 scripts/nuvio-selftest.cjs    runs providers/*.js the way the app does
 scripts/selftest.js           runs the HTTP addon end-to-end
 src/                          the Stremio-protocol addon server
-  index.js server.js config.js registry.js log.js version.js env.js
+  index.js app-server.js config.js registry.js log.js version.js env.js
   providers/novahd.js         (server-side variant, with catalogs)
   lib/ http ids cache playlist streams sign
   routes/ proxy.js configure.js
