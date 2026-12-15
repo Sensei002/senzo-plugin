@@ -482,6 +482,7 @@ Recommended Vercel environment:
 
 ```env
 NODE_ENV=production
+SENZO_API_BASE_URL=https://senzo-api.vercel.app
 PROVIDERS=novahd,cno,4khdhub,ctgmovies,desiflix,vixsrc,hollymoviehd
 MAX_STREAMS=24
 PROVIDER_TIMEOUT=12000
@@ -494,6 +495,11 @@ SENZO_SECRET=<stable-random-secret>
 Keep optional HollyMovieHD cookies (`HOLLY_COOKIES`, `HOLLY_STREAM_COOKIES`) and
 matching `HOLLY_UA` only in Vercel's encrypted environment variables if cookie-free requests
 are refused. Never commit cookies or put them in public install URLs.
+
+The addon resolves TMDB titles and IMDb identifiers through SENZO API by default
+(`SENZO_API_BASE_URL`). Its TMDB read token remains inside the SENZO API deployment; do not
+copy it into the plugin or website environment. The plugin falls back to Filmot when the API
+cannot supply an external ID.
 
 ### Vercel runtime considerations
 
