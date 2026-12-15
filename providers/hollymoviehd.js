@@ -493,28 +493,6 @@ function episodeFrom (seasonHtml, episode) {
   });
 }
 
-function browserPageUrl (meta, kind, season, episode) {
-  var titleSlug = slug(meta && meta.title);
-  if (!titleSlug) return '';
-  if (kind === 'tv') {
-    return BASE + '/series/' + titleSlug + '-season-' + Math.max(1, Number(season) || 1) + '/';
-  }
-  return BASE + '/' + titleSlug + (meta.year ? '-' + meta.year : '') + '/';
-}
-
-function browserPageRow (meta, kind, season, episode) {
-  var url = browserPageUrl(meta, kind, season, episode);
-  if (!url) return null;
-  return {
-    name: PROVIDER + ' · browser player',
-    title: [meta.title, meta.year, 'Open in SENZO player'].filter(Boolean).join(' · '),
-    browserUrl: url,
-    format: 'embed',
-    quality: 'auto',
-    provider: PROVIDER
-  };
-}
-
 function findPost (meta, kind, season, episode) {
   var guesses = [];
   var names = [meta.title, meta.alt].filter(function (t, i, a) { return t && slug(t) && a.indexOf(t) === i; });
@@ -587,7 +565,6 @@ function getStreams (tmdbId, mediaType, season, episode, resolvedMeta) {
 
   return new Promise(function (resolveOut) {
     var done = false;
-    var titleMeta = null;
     var timer = setTimeout(function () { finish([]); }, Number(s.budget) || BUDGET);
     function finish (rows) {
       if (done) return;
@@ -603,21 +580,19 @@ function getStreams (tmdbId, mediaType, season, episode, resolvedMeta) {
 
     tmdb(tmdbId, kind, resolvedMeta).then(function (meta) {
       if (!meta || !meta.title) return finish([]);
-      titleMeta = meta;
       return findPost(meta, kind, season, episode);
     }).then(function (post) {
       if (!post || post.blocked) {
-        if (post && post.blocked) console.error('[HollyMovieHD] ' + tmdbId + ': Cloudflare refused the post page; offering a browser-native page candidate');
-        else console.error('[HollyMovieHD] ' + tmdbId + ': no post resolved server-side; offering a browser-native page candidate');
-        var fallback = browserPageRow(titleMeta, kind, season, episode);
-        return finish(fallback ? [fallback] : []);
+        console.error('[HollyMovieHD] ' + tmdbId + ': ' +
+          (post && post.blocked ? 'provider access was blocked during server-side extraction' : 'no matching provider post was resolved') +
+          '; no video stream returned');
+        return finish([]);
       }
       return ajax(post, post.url, tmdbId).then(function (payload) {
         var cands = embedCandidates(payload, post.inline).slice(0, maxQ);
         if (!cands.length) {
-          console.error('[HollyMovieHD] ' + tmdbId + ': the player listed no streamsvr embed; offering its browser-native page');
-          var pageCandidate = browserPageRow(titleMeta, kind, season, episode);
-          return finish(pageCandidate ? [pageCandidate] : []);
+          console.error('[HollyMovieHD] ' + tmdbId + ': the player returned no supported media source');
+          return finish([]);
         }
         return Promise.all(cands.map(function (c) {
           return embedSources(c.id).then(function (src) {
@@ -632,17 +607,6 @@ function getStreams (tmdbId, mediaType, season, episode, resolvedMeta) {
           });
         })).then(function (found) {
           var rows = [], seen = {};
-          // Load the provider's own post page in the browser. This preserves
-          // its first-party page -> player -> media-host request chain and lets
-          // the browser apply its own HollyMovieHD session where permitted.
-          rows.push({
-            name: PROVIDER + ' · browser player',
-            title: [titleMeta.title, titleMeta.year, 'Provider player'].filter(Boolean).join(' · '),
-            browserUrl: post.url,
-            format: 'embed',
-            quality: 'auto',
-            provider: PROVIDER
-          });
           (found || []).forEach(function (f) {
             if (!f) return;
             var q = f.cand.quality || qualityFromHeight(f.info.height) || 'auto';
@@ -685,7 +649,6 @@ module.exports = {
   embedCandidates: embedCandidates,
   parsePlaylist: parsePlaylist,
   base: BASE,
-  browserPageUrl: browserPageUrl,
   onSettings: function () {
     return [
       { type: 'header', label: 'HollyMovieHD — automatic no-cookie test' },
