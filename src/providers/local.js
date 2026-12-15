@@ -148,7 +148,15 @@ function createProvider (id, definition) {
       const mediaType = type === 'series' ? 'tv' : 'movie'
       const season = Number(opts.season ?? ids.season) || 1
       const episode = Number(opts.episode ?? ids.episode) || 1
-      const rows = await scraper.getStreams(tmdbId, mediaType, season, episode)
+      // Share the canonical TMDB -> IMDb/title mapping with provider scrapers.
+      // This avoids each provider doing a separate, sometimes unreliable TMDB lookup.
+      const resolvedMeta = {
+        imdb: typeof ids?.imdb === 'string' && /^tt[0-9]{6,9}$/.test(ids.imdb) ? ids.imdb : '',
+        title: String(opts.name || ids?.name || ''),
+        originalTitle: String(ids?.originalTitle || opts.originalTitle || ''),
+        year: String(opts.year || ids?.year || '')
+      }
+      const rows = await scraper.getStreams(tmdbId, mediaType, season, episode, resolvedMeta)
       const streams = (Array.isArray(rows) ? rows : [])
         .map(row => normalizeStream(id, definition, row))
         .filter(Boolean)
