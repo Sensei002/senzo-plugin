@@ -95,31 +95,61 @@ if (typeof globalThis.SCRAPER_COOKIES !== 'function') {
 }
 
 function normalizeStream (id, definition, row) {
+  const streams = []
   const url = String(row?.url || '')
-  if (!/^https?:\/\//i.test(url)) return null
+  const name = row.name || `Senzo · ${definition.label}`
+  const title = row.title || row.name || definition.label
+  const quality = row.quality || undefined
 
-  const format = String(row.format || '').toLowerCase()
-  const kind = format === 'hls' || format === 'm3u8' || /\.m3u8(?:$|[?#])/i.test(url)
-    ? 'hls'
-    : 'mp4'
+  if (/^https?:\/\//i.test(url)) {
+    const format = String(row.format || '').toLowerCase()
+    const kind = format === 'hls' || format === 'm3u8' || /\.m3u8(?:$|[?#])/i.test(url)
+      ? 'hls'
+      : 'mp4'
 
-  const stream = makeStream({
-    provider: id,
-    kind,
-    url,
-    name: row.name || `Senzo · ${definition.label}`,
-    title: row.title || row.name || definition.label,
-    quality: row.quality || undefined,
-    lang: row.language || row.lang || '',
-    size: row.size || undefined,
-    headers: row.headers && typeof row.headers === 'object' ? row.headers : undefined,
-    bingeGroup: row.behaviorHints?.bingeGroup,
-    notWebReady: row.behaviorHints?.notWebReady === true,
-    extra: { via: row.provider || definition.label }
-  })
+    const stream = makeStream({
+      provider: id,
+      kind,
+      url,
+      name,
+      title,
+      quality,
+      lang: row.language || row.lang || '',
+      size: row.size || undefined,
+      headers: row.headers && typeof row.headers === 'object' ? row.headers : undefined,
+      bingeGroup: row.behaviorHints?.bingeGroup,
+      notWebReady: row.behaviorHints?.notWebReady === true,
+      extra: { via: row.provider || definition.label }
+    })
 
-  if (Array.isArray(row.subtitles) && row.subtitles.length) stream.subtitles = row.subtitles
-  return stream
+    if (Array.isArray(row.subtitles) && row.subtitles.length) stream.subtitles = row.subtitles
+    streams.push(stream)
+  }
+
+  // Browser-owned provider players are a separate delivery mode. Only Holly's
+  // known player origins are accepted; never turn scraper output into an
+  // arbitrary iframe URL. The original media URL remains available as fallback.
+  const browserUrl = String(row?.browserUrl || '')
+  if (id === 'hollymoviehd' && browserUrl) {
+    try {
+      const target = new URL(browserUrl)
+      if (target.protocol === 'https:' && ['hollymoviehd.cc', 'goodstream.cc'].includes(target.hostname)) {
+        const frame = makeStream({
+          provider: id,
+          kind: 'external',
+          externalUrl: target.href,
+          name,
+          title: title + ' · Browser player',
+          quality,
+          extra: { via: definition.label }
+        })
+        frame.format = 'embed'
+        streams.push(frame)
+      }
+    } catch { /* Ignore malformed browser player URLs. */ }
+  }
+
+  return streams
 }
 
 function createProvider (id, definition) {
@@ -158,8 +188,7 @@ function createProvider (id, definition) {
       }
       const rows = await scraper.getStreams(tmdbId, mediaType, season, episode, resolvedMeta)
       const streams = (Array.isArray(rows) ? rows : [])
-        .map(row => normalizeStream(id, definition, row))
-        .filter(Boolean)
+        .flatMap(row => normalizeStream(id, definition, row))
 
       return { streams, subtitles: [] }
     },
