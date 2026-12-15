@@ -396,17 +396,17 @@ test('HollyMovieHD getStreams executes the cookie-backed movie and episode playe
   }, async requests => {
     const provider = loadProvider('hollymoviehd')
     const movieRows = await provider.getStreams(550, 'movie')
-    assert.ok(movieRows.length >= 3)
-    assert.ok(movieRows.some(row => row.browserUrl === 'https://hollymoviehd.cc/interstellar-2014/'))
-    const movieMediaRows = movieRows.filter(row => row.url)
+    assert.ok(movieRows.length >= 2)
+    assert.ok(movieRows.every(row => row.url && !row.browserUrl && row.format === 'hls'))
+    const movieMediaRows = movieRows
     assert.ok(movieMediaRows.some(row => row.quality === '1080p'))
     assert.ok(movieMediaRows.some(row => row.quality === '720p'))
     assert.ok(movieRows.every(row => row.provider === 'HollyMovieHD'))
     assert.ok(movieMediaRows.every(row => row.headers.Cookie === 'stream-cookie=fixture'))
 
     const episodeRows = await provider.getStreams(1396, 'tv', 1, 3)
-    assert.ok(episodeRows.length >= 3)
-    assert.ok(episodeRows.some(row => row.browserUrl === 'https://hollymoviehd.cc/episode/breaking-bad-episode-3/'))
+    assert.ok(episodeRows.length >= 2)
+    assert.ok(episodeRows.every(row => row.url && !row.browserUrl && row.format === 'hls'))
     assert.ok(episodeRows.every(row => row.provider === 'HollyMovieHD'))
     assert.ok(requests.some(r => r.url.pathname === '/episode/breaking-bad-episode-3/'))
     assert.ok(requests.filter(r => r.url.pathname === '/wp-admin/admin-ajax.php').length >= 2)
@@ -445,8 +445,8 @@ test('HollyMovieHD attempts the complete movie flow without cookies', async () =
   }, async requests => {
     const provider = loadProvider('hollymoviehd')
     const rows = await provider.getStreams(550, 'movie')
-    assert.ok(rows.length >= 3)
-    assert.ok(rows.some(row => row.browserUrl === 'https://hollymoviehd.cc/interstellar-2014/'))
+    assert.ok(rows.length >= 2)
+    assert.ok(rows.every(row => row.url && !row.browserUrl && row.format === 'hls'))
     assert.ok(rows.every(row => row.provider === 'HollyMovieHD'))
     assert.ok(rows.filter(row => row.url).every(row => !row.headers.Cookie))
     assert.ok(requests.some(r => r.url.hostname === 'hollymoviehd.cc'))
