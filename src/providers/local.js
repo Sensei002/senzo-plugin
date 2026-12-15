@@ -119,6 +119,10 @@ function normalizeStream (id, definition, row) {
       headers: row.headers && typeof row.headers === 'object' ? row.headers : undefined,
       bingeGroup: row.behaviorHints?.bingeGroup,
       notWebReady: row.behaviorHints?.notWebReady === true,
+      // Large MKV files are played by SENZO with byte-range requests. Route
+      // them through our signed proxy so Shaka can read ranges without relying
+      // on third-party CDN CORS or Content-Disposition behavior.
+      forceProxy: String(format) === 'mkv' || /\\.mkv(?:$|[?#])/i.test(url),
       extra: { via: row.provider || definition.label }
     })
 
