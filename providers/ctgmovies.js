@@ -101,10 +101,20 @@ function hasBytes (url, ms) {
 
 var TMDB_CACHE = {};
 
-function tmdb (tmdbId, kind) {
+function tmdb (tmdbId, kind, resolvedMeta) {
   var id = String(tmdbId || '').match(/\d+/);
   if (!id) return Promise.resolve(null);
   var memo = kind + ':' + id[0];
+  var resolvedTitle = String(resolvedMeta && resolvedMeta.title || '').trim()
+  if (resolvedTitle) {
+    var resolved = {
+      title: resolvedTitle,
+      alt: String(resolvedMeta.originalTitle || resolvedTitle),
+      year: String(resolvedMeta.year || '')
+    }
+    TMDB_CACHE[memo] = resolved
+    return Promise.resolve(resolved)
+  }
   if (TMDB_CACHE[memo]) return Promise.resolve(TMDB_CACHE[memo]);
   var path = kind === 'show' ? 'tv' : 'movie';
   var key = String(settings().tmdbApiKey || '').trim() || TMDB_KEY;
@@ -335,7 +345,7 @@ function heightOf (q) {
 
 /* ---- getStreams ---- */
 
-function getStreams (tmdbId, mediaType, season, episode) {
+function getStreams (tmdbId, mediaType, season, episode, resolvedMeta) {
   var kind = String(mediaType || '').toLowerCase() === 'tv' ? 'show' : 'movie';
   var opts = settings();
   var verify = opts.verify !== false;
@@ -345,7 +355,7 @@ function getStreams (tmdbId, mediaType, season, episode) {
   var started = Date.now();
   var deadline = started + 18000;
 
-  return tmdb(tmdbId, kind).then(function (meta) {
+  return tmdb(tmdbId, kind, resolvedMeta).then(function (meta) {
     if (!meta || !meta.title) {
       console.error('[CTGMovies] no TMDB record for ' + tmdbId);
       return [];
