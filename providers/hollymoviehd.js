@@ -561,7 +561,6 @@ function getStreams (tmdbId, mediaType, season, episode, resolvedMeta) {
   var kind = String(mediaType || '').toLowerCase() === 'tv' ? 'tv' : 'movie';
   var s = settings();
   var maxQ = Math.max(1, Math.min(6, Number(s.maxQualities) || 3));
-  var hasCookie = !!(cookieFor('holly') || cookieFor('stream'));
 
   return new Promise(function (resolveOut) {
     var done = false;
@@ -570,11 +569,6 @@ function getStreams (tmdbId, mediaType, season, episode, resolvedMeta) {
       if (done) return;
       done = true;
       clearTimeout(timer);
-      if (!rows.length && !hasCookie) {
-        console.warn('[HollyMovieHD] no cookie configured - the site answers a Cloudflare ' +
-          'challenge instead of the post. Paste the Cookie header of a browser that has ' +
-          'already passed it (cf_clearance) into this scraper\'s settings.');
-      }
       resolveOut(rows || []);
     }
 
