@@ -1,4 +1,4 @@
 import './env.js'
-import { start } from './server.js'
+import { start } from './app-server.js'
 
 start()
