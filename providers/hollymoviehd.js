@@ -642,12 +642,16 @@ function getStreams (tmdbId, mediaType, season, episode, resolvedMeta) {
           });
         })).then(function (found) {
           var rows = [], seen = {};
-          // The browser can load the provider's own player page in its own
-          // cookie context. Keep one iframe candidate per resolved quality,
-          // then retain the verified HLS row as a SENZO-proxy fallback.
-          (cands || []).forEach(function (candidate) {
-            var frame = browserEmbedRow(candidate);
-            if (frame) rows.push(frame);
+          // Load the provider's own post page in the browser. This preserves
+          // its first-party page -> player -> media-host request chain and lets
+          // the browser apply its own HollyMovieHD session where permitted.
+          rows.push({
+            name: PROVIDER + ' · browser player',
+            title: [meta.title, meta.year, 'Provider player'].filter(Boolean).join(' · '),
+            browserUrl: post.url,
+            format: 'embed',
+            quality: 'auto',
+            provider: PROVIDER
           });
           (found || []).forEach(function (f) {
             if (!f) return;
