@@ -68,6 +68,8 @@ export const env = {
   ua: process.env.UA || 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
   tmdbKey: process.env.TMDB_API_KEY || process.env.TMDB_KEY || '',
   idsKey: process.env.FILMOT_API_KEY || process.env.SENZO_IDS_KEY || '',
+  // Reuse SENZO's server-side TMDB proxy; the TMDB token stays in senzo-api.
+  senzoApiBase: (process.env.SENZO_API_BASE_URL || 'https://senzo-api.vercel.app').replace(/\\/+$/, ''),
   novahd: {
     base: (process.env.NOVAHD_BASE || 'https://novahd.cc').replace(/\/+$/, '')
   }
