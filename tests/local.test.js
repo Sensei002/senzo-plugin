@@ -29,3 +29,16 @@ test('other providers cannot inject external browser pages', () => {
   assert.equal(rows.length, 1)
   assert.equal(rows[0]._meta.kind, 'hls')
 })
+
+test('4KHDHub MKV sources are marked for byte-range playback through the proxy', () => {
+  const rows = normalizeStream('4khdhub', LOCAL_PROVIDER_DEFINITIONS['4khdhub'], {
+    name: '4KHDHub',
+    title: '1080p · REMUX AVC · MKV · 32 GB',
+    url: 'https://storage.example/hub/movie.mkv?signature=fixture',
+    format: 'mkv'
+  })
+
+  assert.equal(rows.length, 1)
+  assert.equal(rows[0]._meta.forceProxy, true)
+  assert.equal(rows[0].url, 'https://storage.example/hub/movie.mkv?signature=fixture')
+})
