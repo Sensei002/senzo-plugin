@@ -318,7 +318,7 @@ function probeLadder (masterInfo, ms) {
 
 /* ---- getStreams ---- */
 
-function getStreams (tmdbId, mediaType, season, episode) {
+function getStreams (tmdbId, mediaType, season, episode, resolvedMeta) {
   var kind = String(mediaType || '').toLowerCase() === 'tv' ? 'show' : 'movie';
   var settings = globalThis.SCRAPER_SETTINGS || {};
   var maxServers = Math.max(1, Math.min(8, Number(settings.maxServers) || 3));
@@ -393,7 +393,13 @@ function getStreams (tmdbId, mediaType, season, episode) {
 
   var budget = setTimeout(finish, Number(settings.budget) || BUDGET);
 
-  lookup(kind, tmdbId).then(function (hit) {
+  var knownImdb = resolvedMeta && /^tt[0-9]{6,9}$/.test(String(resolvedMeta.imdb || ''))
+    ? { imdb: String(resolvedMeta.imdb), title: resolvedMeta.title || '', year: resolvedMeta.year || '' }
+    : null
+
+  // Prefer the IMDb id resolved through SENZO API. The CNO catalog lookup is
+  // retained as a fallback for standalone scraper users without this context.
+  (knownImdb ? Promise.resolve(knownImdb) : lookup(kind, tmdbId)).then(function (hit) {
     if (!hit) { console.error('[Cno] no IMDb id for TMDB ' + tmdbId); finish(); return; }
     return getJson(sourcesUrl(kind, hit.imdb, season, episode), 4000).then(function (payload) {
       var list = pickSources(payload && payload.sources);
