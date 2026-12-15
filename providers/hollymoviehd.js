@@ -515,18 +515,6 @@ function browserPageRow (meta, kind, season, episode) {
   };
 }
 
-function browserEmbedRow (candidate) {
-  if (!candidate || !candidate.id) return null;
-  return {
-    name: PROVIDER + ' · browser player',
-    title: [candidate.quality || 'Auto', 'Open in SENZO player'].join(' · '),
-    browserUrl: PLAY + '/embed/' + encodeURIComponent(candidate.id),
-    format: 'embed',
-    quality: String(candidate.quality || 'auto').toLowerCase(),
-    provider: PROVIDER
-  };
-}
-
 function findPost (meta, kind, season, episode) {
   var guesses = [];
   var names = [meta.title, meta.alt].filter(function (t, i, a) { return t && slug(t) && a.indexOf(t) === i; });
@@ -695,6 +683,7 @@ module.exports = {
   embedCandidates: embedCandidates,
   parsePlaylist: parsePlaylist,
   base: BASE,
+  browserPageUrl: browserPageUrl,
   onSettings: function () {
     return [
       { type: 'header', label: 'HollyMovieHD — automatic no-cookie test' },
