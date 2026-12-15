@@ -587,6 +587,7 @@ function getStreams (tmdbId, mediaType, season, episode, resolvedMeta) {
 
   return new Promise(function (resolveOut) {
     var done = false;
+    var titleMeta = null;
     var timer = setTimeout(function () { finish([]); }, Number(s.budget) || BUDGET);
     function finish (rows) {
       if (done) return;
@@ -602,19 +603,20 @@ function getStreams (tmdbId, mediaType, season, episode, resolvedMeta) {
 
     tmdb(tmdbId, kind, resolvedMeta).then(function (meta) {
       if (!meta || !meta.title) return finish([]);
+      titleMeta = meta;
       return findPost(meta, kind, season, episode);
     }).then(function (post) {
       if (!post || post.blocked) {
         if (post && post.blocked) console.error('[HollyMovieHD] ' + tmdbId + ': Cloudflare refused the post page; offering a browser-native page candidate');
         else console.error('[HollyMovieHD] ' + tmdbId + ': no post resolved server-side; offering a browser-native page candidate');
-        var fallback = browserPageRow(meta, kind, season, episode);
+        var fallback = browserPageRow(titleMeta, kind, season, episode);
         return finish(fallback ? [fallback] : []);
       }
       return ajax(post, post.url, tmdbId).then(function (payload) {
         var cands = embedCandidates(payload, post.inline).slice(0, maxQ);
         if (!cands.length) {
           console.error('[HollyMovieHD] ' + tmdbId + ': the player listed no streamsvr embed; offering its browser-native page');
-          var pageCandidate = browserPageRow(meta, kind, season, episode);
+          var pageCandidate = browserPageRow(titleMeta, kind, season, episode);
           return finish(pageCandidate ? [pageCandidate] : []);
         }
         return Promise.all(cands.map(function (c) {
@@ -635,7 +637,7 @@ function getStreams (tmdbId, mediaType, season, episode, resolvedMeta) {
           // the browser apply its own HollyMovieHD session where permitted.
           rows.push({
             name: PROVIDER + ' · browser player',
-            title: [meta.title, meta.year, 'Provider player'].filter(Boolean).join(' · '),
+            title: [titleMeta.title, titleMeta.year, 'Provider player'].filter(Boolean).join(' · '),
             browserUrl: post.url,
             format: 'embed',
             quality: 'auto',
