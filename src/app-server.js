@@ -53,8 +53,7 @@ function manifestFor (cfg) {
   }
 }
 
-export function createApp () {
-  const app = express()
+export function createApp (app = express()) {
   app.set('trust proxy', true)
   app.disable('x-powered-by')
 
