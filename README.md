@@ -144,19 +144,16 @@ healthy title costs ~1 s and a dead one burns the 4 s cap. A title whose every m
 returns nothing rather than a row that freezes the player - the `Keep rows when every mirror
 stalls` setting inverts that if you would rather retry later.
 
-#### HollyMovieHD is the one source that needs a cookie
+#### HollyMovieHD: cookie-free first, optional session fallback
 
-Everything else here is a bare GET. HollyMovieHD is not: the site and its player host sit
-behind a Cloudflare managed challenge, and a scraper cannot run a JS challenge. It therefore
-needs the `Cookie` header of a browser that has **already** passed it on the same device and
-network - `cf_clearance` is bound to the IP and to the exact user-agent. Two fields, one per
-zone: `hollymoviehd.cc` (the post and the player ajax) and `goodstream.cc` (the embed and the
-playlist). For each one open the host in your browser, DevTools > Network > any request >
-**Copy value** of the `cookie` request header, paste it, and put the `User-Agent` of that same
-browser in the third field. Cookies last a few hours; when the rows stop coming, paste fresh
-ones. The source ships **enabled** (the app refuses to edit a source its manifest has
-disabled), but it returns nothing in ~0.7 s until both fields are filled, so fill them before
-expecting rows.
+HollyMovieHD is now tested **without cookies first**. A normal browser visit that plays without
+a visible challenge is a good reason to test direct requests before adding browser-session
+handling. The provider is enabled in the manifest and its cookie fields are optional. If the
+no-cookie request is refused, you can still supply a Cookie header per host:
+`hollymoviehd.cc` (post + player AJAX) and the actual embed/media host (currently identified
+by the scraper as `goodstream.cc`). If supplying cookies, use the matching browser User-Agent;
+Cloudflare clearance may be tied to the visitor IP and UA. Do not paste cookies into public
+issues or commit them to the repository.
 
 The chain it walks is the one the removed scraper could never finish: TMDB title -> the
 WordPress post (`/dune-part-two-2024/`; for TV the season page, then its `/episode/...` post)

@@ -415,6 +415,41 @@ test('HollyMovieHD getStreams executes the cookie-backed movie and episode playe
   })
 })
 
+test('HollyMovieHD attempts the complete movie flow without cookies', async () => {
+  const postHtml = '<html><head><title>Fixture Player</title></head><body data-streamkey="fixture-key" data-wpnonce="fixture-nonce">tt0816692</body></html>'
+  await withMockedFetch(async (url, options) => {
+    if (url.hostname === 'api.themoviedb.org' && url.pathname === '/3/movie/550') {
+      return json(tmdbResponse('movie', 'Interstellar', '2014-11-07'))
+    }
+    if (url.hostname === 'hollymoviehd.cc' && url.pathname === '/interstellar-2014/') {
+      assert.equal(options.headers.Cookie, undefined)
+      return text(postHtml)
+    }
+    if (url.hostname === 'hollymoviehd.cc' && url.pathname === '/wp-admin/admin-ajax.php') {
+      assert.equal(options.headers.Cookie, undefined)
+      return text(fixture('hollymoviehd/player.json'), 200, { 'content-type': 'application/json' })
+    }
+    if (url.hostname === 'goodstream.cc' && url.pathname.startsWith('/embed/')) {
+      assert.equal(options.headers.Cookie, undefined)
+      const id = url.pathname.split('/').filter(Boolean)[1]
+      return json({ sources: [{ file: '/streamsvr/' + id + '/master.m3u8', type: 'hls' }] })
+    }
+    if (url.hostname === 'goodstream.cc' && url.pathname.includes('/streamsvr/')) {
+      assert.equal(options.headers.Cookie, undefined)
+      return text(fixture('hollymoviehd/playlist.m3u8'), 200, { 'content-type': 'application/vnd.apple.mpegurl' })
+    }
+    throw new Error('Unexpected cookie-free HollyMovieHD request: ' + url.href)
+  }, async requests => {
+    const provider = loadProvider('hollymoviehd')
+    const rows = await provider.getStreams(550, 'movie')
+    assert.ok(rows.length >= 2)
+    assert.ok(rows.every(row => row.provider === 'HollyMovieHD'))
+    assert.ok(rows.every(row => !row.headers.Cookie))
+    assert.ok(requests.some(r => r.url.hostname === 'hollymoviehd.cc'))
+    assert.ok(requests.some(r => r.url.hostname === 'goodstream.cc'))
+  }, { budget: 3000 })
+})
+
 test('all seven getStreams pipelines fail closed when upstream services are unavailable', async () => {
   const cases = [
     ['novahd', provider => provider.getStreams(1396, 'tv', 1, 3), { verify: false }],

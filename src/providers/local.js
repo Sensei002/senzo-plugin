@@ -41,8 +41,7 @@ const DEFINITIONS = {
     label: 'HollyMovieHD',
     homepage: 'https://hollymoviehd.cc',
     supports: ['movie', 'series'],
-    description: 'Quality-specific HLS playlists requiring Cloudflare-cleared cookies.',
-    weakness: 'Requires HOLLY_COOKIES, HOLLY_STREAM_COOKIES and the matching HOLLY_UA.'
+    description: 'Quality-specific HLS playlists; tests cookie-free access first, with optional session-cookie fallback.'
   }
 }
 
@@ -157,21 +156,15 @@ function createProvider (id, definition) {
       return { streams, subtitles: [] }
     },
     async ping () {
-      if (id === 'hollymoviehd' &&
-          (!scraperSettings.cookies || !scraperSettings.streamCookies || !scraperSettings.userAgent)) {
-        return {
-          ok: false,
-          configured: false,
-          note: 'requires HOLLY_COOKIES, HOLLY_STREAM_COOKIES and HOLLY_UA'
-        }
-      }
       try {
         const result = await this.getStreams('movie', { tmdb: 550 }, {})
         const direct = result.streams.length
         return {
           ok: direct > 0,
           direct,
-          note: direct ? 'direct streams returned' : 'site returned no playable streams'
+          note: direct ? 'direct streams returned' : (id === 'hollymoviehd'
+            ? 'no-cookie request returned no streams; inspect provider logs before adding optional cookies'
+            : 'site returned no playable streams')
         }
       } catch (error) {
         return { ok: false, error: String(error?.message || error).slice(0, 180) }
