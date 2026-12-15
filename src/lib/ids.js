@@ -66,6 +66,35 @@ async function cinemetaFetch (type, imdbId) {
   return null
 }
 
+// Resolve TMDB metadata through the existing SENZO API first. Its token stays
+// server-side in senzo-api; addon instances never need to hold or expose it.
+async function tmdbMetaFromSenzoApi (type, tmdbId) {
+  if (!tmdbId) return null
+  const kind = type === 'series' || type === 'tv' ? 'tv' : 'movie'
+  const key = `senzo-tmdb:${kind}:${tmdbId}`
+  const cached = idCache.get(key)
+  if (cached !== undefined) return cached
+
+  try {
+    const base = String(env.senzoApiBase || 'https://senzo-api.vercel.app').replace(/\\/+$/, '')
+    const data = await getJson(`${base}/api/tmdb/${kind}/${encodeURIComponent(String(tmdbId))}`, {
+      timeout: 8000, retries: 1, accept: 'json'
+    })
+    if (!data || typeof data !== 'object') return null
+    const candidate = data.imdb_id || data.external_ids?.imdb_id || ''
+    const imdb = /^tt\\d{6,9}$/.test(String(candidate)) ? String(candidate) : null
+    const name = data.title || data.name || null
+    const originalTitle = data.original_title || data.original_name || name
+    const year = String(data.release_date || data.first_air_date || '').slice(0, 4) || undefined
+    const result = { imdb, name, originalTitle, year, tmdb: Number(tmdbId) }
+    if (imdb || name) idCache.set(key, result, env.cacheTtl.ids)
+    return result
+  } catch (err) {
+    log.debug('SENZO API TMDB metadata lookup failed', kind, tmdbId, err?.message)
+    return null
+  }
+}
+
 // Positive results only: a transient Cinemeta blip must not pin a title to
 // "no metadata" for the whole id TTL.
 async function cinemetaMeta (type, imdbId) {
@@ -103,10 +132,14 @@ export async function tmdbFromImdb (imdbId) {
  * unreachable, in which case catalogs fall back to "tmdb:<id>" entries (the
  * addon still streams those because manifest.idPrefixes includes "tmdb").
  */
-export async function imdbFromTmdb (provider, providerId) {
+export async function imdbFromTmdb (provider, providerId, mediaType = 'movie') {
   if (!providerId) return null
-  const key = `r2:${provider}:${providerId}`
+  const key = `r2:${provider}:${mediaType}:${providerId}`
   return idCache.wrap(key, async () => {
+    if (provider === 'tmdb') {
+      const meta = await tmdbMetaFromSenzoApi(mediaType, providerId)
+      if (meta?.imdb) return meta.imdb
+    }
     for (const base of FILMOT) {
       for (const path of [`/api/v1/id/${provider}/${providerId}`, `/id/${provider}/${providerId}`]) {
         try {
@@ -149,6 +182,7 @@ export async function resolveIds (type, rawId) {
   const parsed = parseVideoId(rawId, type)
   let { imdb, tmdb } = parsed
   let name
+  let originalTitle
   let year
 
   if (imdb && !tmdb) {
@@ -157,7 +191,11 @@ export async function resolveIds (type, rawId) {
     name = m?.name
     year = String(m?.releaseInfo || m?.released || m?.year || '').slice(0, 4) || undefined
   } else if (tmdb && !imdb) {
-    imdb = await imdbFromTmdb('tmdb', tmdb)
+    const meta = await tmdbMetaFromSenzoApi(type, tmdb)
+    imdb = meta?.imdb || await imdbFromTmdb('tmdb', tmdb, type)
+    name = meta?.name || undefined
+    originalTitle = meta?.originalTitle || undefined
+    year = meta?.year
   } else if (parsed.kitsu && !tmdb) {
     const m = await cinemetaMeta('series', `kitsu:${parsed.kitsu}`)
     name = m?.name
@@ -170,5 +208,5 @@ export async function resolveIds (type, rawId) {
     year = year || light.year
     tmdb = tmdb || light.tmdb
   }
-  return { imdb, tmdb: tmdb ? Number(tmdb) : null, season: parsed.season, episode: parsed.episode, kitsu: parsed.kitsu, name, year }
+  return { imdb, tmdb: tmdb ? Number(tmdb) : null, season: parsed.season, episode: parsed.episode, kitsu: parsed.kitsu, name, originalTitle, year }
 }
