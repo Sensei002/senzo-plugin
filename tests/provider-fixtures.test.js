@@ -73,6 +73,21 @@ test('4KHDHub parses recorded release blocks and decodes the gateway payload', (
   assert.equal(provider.decodeDrive('<html>no encoded payload</html>'), '')
 })
 
+test('4KHDHub parses series episode blocks and keeps every gateway behind a button', () => {
+  const provider = loadProvider('4khdhub')
+  const episodes = provider.episodes(fixture('4khdhub/series-episodes.html'))
+  assert.equal(episodes.length, 3)
+  assert.deepEqual(
+    episodes.map(item => [item.season, item.episode]),
+    [[1, 1], [1, 1], [1, 2]]
+  )
+  assert.equal(provider.heightOf(episodes[1].title), 2160)
+  assert.deepEqual(episodes[0].gateways, [
+    'https://greenmotors.club/?id=dead-first',
+    'https://greenmotors.cc/?id=episode-4k'
+  ])
+})
+
 test('CTGMovies ranks the exact TMDB result and normalizes movie and episode links', () => {
   const provider = loadProvider('ctgmovies')
   const results = JSON.parse(fixture('ctgmovies/search-results.json'))
