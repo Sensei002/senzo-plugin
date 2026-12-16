@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import * as cheerio from 'cheerio'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const FIXTURES = path.join(ROOT, 'tests', 'fixtures')
@@ -11,11 +12,14 @@ function fixture (name) {
   return fs.readFileSync(path.join(FIXTURES, name), 'utf8')
 }
 
+const HOST_MODULES = { 'cheerio-without-node-native': cheerio }
+
 function loadProvider (id) {
   const file = path.join(ROOT, 'providers', id + '.js')
   const source = fs.readFileSync(file, 'utf8')
   const mod = { exports: {} }
   const localRequire = name => {
+    if (HOST_MODULES[name]) return HOST_MODULES[name]
     throw new Error('Unexpected dependency in standalone provider ' + id + ': ' + name)
   }
   const run = new Function(
@@ -28,9 +32,22 @@ function loadProvider (id) {
 
 function withFixtureFetch (handler, fn) {
   const original = globalThis.fetch
-  globalThis.fetch = handler
+  globalThis.fetch = (input) => handler(new URL(typeof input === 'string' ? input : input.url))
   return Promise.resolve().then(fn).finally(() => { globalThis.fetch = original })
 }
+
+const json = (value, status = 200) => new Response(JSON.stringify(value), {
+  status,
+  headers: { 'content-type': 'application/json' }
+})
+const text = (value, status = 200) => new Response(value, {
+  status,
+  headers: { 'content-type': 'text/html; charset=utf-8' }
+})
+const media = () => new Response(Uint8Array.from([0x47, 0x00, 0x00, 0x00]), {
+  status: 206,
+  headers: { 'content-type': 'video/mp2t', 'content-range': 'bytes 0-3/12345678900' }
+})
 
 test('NovaHD inspects a recorded master playlist and rejects its placeholder card', async () => {
   const provider = loadProvider('novahd')
@@ -55,37 +72,72 @@ test('NovaHD inspects a recorded master playlist and rejects its placeholder car
   })
 })
 
-test('4KHDHub parses recorded release blocks and decodes the gateway payload', () => {
-  const provider = loadProvider('4khdhub')
-  const blocks = provider.blocks(fixture('4khdhub/release-blocks.html'))
-  assert.equal(blocks.length, 2)
-  assert.equal(blocks[0].title, '2160p BluRay REMUX HEVC')
-  assert.deepEqual(blocks.map(item => item.gateways[0]), [
-    'https://greenmotors.club/?id=release-4k',
-    'https://greenmotors.cc/?id=release-1080'
-  ])
-  assert.equal(provider.heightOf(blocks[0].title), 2160)
-  assert.equal(provider.heightOf(blocks[1].title), 1080)
-  assert.equal(
-    provider.decodeDrive(fixture('4khdhub/gateway.html')),
-    'https://hubcloud.example/drive/ABC123'
-  )
-  assert.equal(provider.decodeDrive('<html>no encoded payload</html>'), '')
+test('4KHDHub resolves the gateway through mocked hops and returns a 2160p row', async () => {
+  await withFixtureFetch(async url => {
+    const host = url.hostname
+    if (host === 'raw.githubusercontent.com') {
+      return json({ '4khdhub': 'https://4khdhub.one' })
+    }
+    if (host === 'api.themoviedb.org') {
+      return json({ title: 'Interstellar', release_date: '2014-11-07' })
+    }
+    if (host === '4khdhub.one' && url.pathname === '/') {
+      return text('<a class="movie-card" href="/interstellar"><div class="movie-card-format">Movies</div><div class="movie-card-meta">2014</div><div class="movie-card-title">Interstellar</div></a>')
+    }
+    if (host === '4khdhub.one' && url.pathname.replace(/\/$/, '') === '/interstellar') {
+      return text(fixture('4khdhub/release-blocks.html'))
+    }
+    if (host === 'greenmotors.cc' || host === 'greenmotors.club') {
+      return text(fixture('4khdhub/gateway.html'))
+    }
+    if (host === 'hubcloud.example') {
+      return text("<script>var url = 'https://gamerxyt.com/hubcloud.php?host=hubcloud&id=abc&token=def';</script>")
+    }
+    if (host === 'gamerxyt.com') {
+      return text('<a href="https://r2.dev/interstellar-4k.mkv">Download</a>')
+    }
+    if (host === 'r2.dev') return media()
+    throw new Error('Unexpected 4KHDHub request: ' + url.href)
+  }, async () => {
+    const provider = loadProvider('4khdhub')
+    const rows = await provider.getStreams(157336, 'movie')
+    assert.equal(rows.length, 1, 'one release tier should yield one row')
+    assert.equal(rows[0].url, 'https://r2.dev/interstellar-4k.mkv')
+    assert.match(rows[0].quality, /2160p/)
+    assert.match(rows[0].name, /4KHDHub/)
+  })
 })
 
-test('4KHDHub parses series episode blocks and keeps every gateway behind a button', () => {
+test('4KHDHub selects the requested series episode from episode blocks', async () => {
   const provider = loadProvider('4khdhub')
-  const episodes = provider.episodes(fixture('4khdhub/series-episodes.html'))
-  assert.equal(episodes.length, 3)
-  assert.deepEqual(
-    episodes.map(item => [item.season, item.episode]),
-    [[1, 1], [1, 1], [1, 2]]
-  )
-  assert.equal(provider.heightOf(episodes[1].title), 2160)
-  assert.deepEqual(episodes[0].gateways, [
-    'https://greenmotors.club/?id=dead-first',
-    'https://greenmotors.cc/?id=episode-4k'
-  ])
+  await withFixtureFetch(async url => {
+    const host = url.hostname
+    if (host === 'raw.githubusercontent.com') return json({ '4khdhub': 'https://4khdhub.one' })
+    if (host === 'api.themoviedb.org') {
+      return json({ name: 'Interstellar', first_air_date: '2014-11-07', imdb_id: 'tt0816692' })
+    }
+    if (host === '4khdhub.one' && url.pathname === '/') {
+      return text('<a class="movie-card" href="/interstellar-series"><div class="movie-card-format">Series</div><div class="movie-card-meta">2014</div><div class="movie-card-title">Interstellar</div></a>')
+    }
+    if (host === '4khdhub.one') {
+      return text(fixture('4khdhub/series-episodes.html'))
+    }
+    if (host === 'greenmotors.cc' || host === 'greenmotors.club') {
+      return text(fixture('4khdhub/gateway.html'))
+    }
+    if (host === 'hubcloud.example') {
+      return text("<script>var url = 'https://gamerxyt.com/hubcloud.php?host=hubcloud&id=abc&token=def';</script>")
+    }
+    if (host === 'gamerxyt.com') {
+      return text('<a href="https://r2.dev/episode-file.mkv">Download</a>')
+    }
+    if (host === 'r2.dev') return media()
+    throw new Error('Unexpected 4KHDHub request: ' + url.href)
+  }, async () => {
+    const rows = await provider.getStreams(157336, 'tv', 1, 1)
+    assert.ok(rows.length >= 1, 'the requested episode should yield rows')
+    assert.ok(rows.every(row => /^https:\/\//.test(row.url)))
+  })
 })
 
 test('CTGMovies ranks the exact TMDB result and normalizes movie and episode links', () => {

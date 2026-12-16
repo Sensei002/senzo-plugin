@@ -28,5 +28,9 @@
   "license": "MIT",
   "dependencies": {
     "express": "^4.21.2"
+  },
+  "devDependencies": {
+    "cheerio": "^1.2.0",
+    "cheerio-without-node-native": "^1.0.0-rc.2"
   }
 }
