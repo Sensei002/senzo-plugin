@@ -1,14 +1,26 @@
 # senzo-plugin
 
 Local scrapers for **Senzo**: a root `manifest.json` that lists every source, plus one
-self-contained `providers/<id>.js` file per website. Seven sources ship here: `novahd` (the
-first-party source, maintained in this repo), `cno` (the sealed 4K HLS path), `4khdhub`
-(the page scraper, which hands back the largest files: real 4K REMUX MKV streams),
-`ctgmovies` (the fastest direct-file source - a 4K MP4/MKV on the site's own drives, no
-headers), `desiflix` (the Indian-audio archive: direct MKV, CDN permitting), `vixsrc` (a fast
-720p fallback for titles the bigger sources miss) and `hollymoviehd` (a full quality HLS
-ladder per title, which needs a pasted cookie - see
+self-contained `providers/<id>.js` file per website. **69 sources** ship here.
+
+The seven hand-maintained sources are `novahd` (the first-party source, maintained in this
+repo), `cno` (the sealed 4K HLS path), `4khdhub` (the page scraper, which hands back the
+largest files: real 4K REMUX MKV streams), `ctgmovies` (the fastest direct-file source - a 4K
+MP4/MKV on the site's own drives, no headers), `desiflix` (the Indian-audio archive: direct
+MKV, CDN permitting), `vixsrc` (a fast 720p fallback for titles the bigger sources miss) and
+`hollymoviehd` (a full quality HLS ladder per title, which needs a pasted cookie - see
 [HollyMovieHD](#hollymoviehd-is-the-one-source-that-needs-a-cookie)).
+
+The other 62 are a port of the popular community scraper collection, registered as-is so the
+app can list and test them: anime (`allanime`, `animekai`, `hianime`, `animepahe`,
+`anime-sama`, `animesalt`, `animetsu`, `reanime`, `kisskh`, ...), Indian/regional film sites
+(`hdhub4u`, `uhdmovies`, `vegamovies`, `moviesdrive`, `movies4u`, `hdghartv`, `fibwatch`,
+`zinkmovies`, ...), embed hosts (`vidsrc`, `vidlink`, `videasy`, `vidfast`, `vidrock`,
+`xpass`, ...) and aggregators (`torrentio`, `moviebox`, `showbox`, `castle`, `netmirror`,
+`playimdb`, ...). A few of them `require` a host module the app provides
+(`cheerio-without-node-native`, `crypto-js`), so they cannot run in the plain-Node self-test
+harness. Their upstream site list is pulled from `domains.json` in this repo, so it can be
+refreshed here when a site moves.
 
 | id | site | movie | tv | direct media |
 |---|---|---|---|---|
@@ -105,7 +117,7 @@ variant that 404s minutes after the master minted it, and a "1080p" card whose p
 one dead segment URI repeated 289 times. Rows are labelled from the master's declared
 `RESOLUTION`, never from the server list's opinion (`Interstellar` is sold as 4K and tops out
 at 2560x1600, `Rigel`/`Altair` are sold as 1080p and declare 800p). Measured with
-`npm run test:nuvio`: **0.39-0.99 s per title**, one 4K row; the list's eight *external*
+`npm run test:scls`: **0.39-0.99 s per title**, one 4K row; the list's eight *external*
 servers need 1.4-6.6 s for the same ladder and are only probed if the own encode refuses.
 
 **`vixsrc` is the fallback that always has an answer.** It is the embed host behind a lot of
@@ -216,8 +228,8 @@ Cache them per host until the clearance expires (hours, not days) and re-run the
 scrape comes back empty while the page is challenged, and the "paste two cookies" step disappears.
 
 **Test** on the Plugins page is the fastest way to see what is alive;
-`node scripts/nuvio-selftest.cjs --load` checks that every bundle still parses and exports
-`getStreams`, and `node scripts/nuvio-selftest.cjs 4khdhub` runs one against real lookups.
+`node scripts/scraper-selftest.cjs --load` checks that every bundle still parses and exports
+`getStreams`, and `node scripts/scraper-selftest.cjs 4khdhub` runs one against real lookups.
 For HollyMovieHD, `scripts/holly-check.cjs` runs the real scraper and prints which hop failed
 without echoing the cookies:
 
@@ -259,7 +271,7 @@ second, while the `/api/sources` fan-out (eight `workers.dev` playlists plus a s
 sniff each) needs 1.5s+ and mostly ends in 403s or decoy cards, so it only fills in when
 it gets there in time. A title where premium is not held waits for it instead.
 Verification is bounded, never skipped: everything returned has still passed the decoy
-check. Measured with `npm run test:nuvio`: 0.6-1.8s per title.
+check. Measured with `npm run test:scls`: 0.6-1.8s per title.
 
 ## Run the addon server (Stremio)
 
@@ -378,9 +390,9 @@ Then register it in `manifest.json`:
 Check it locally before pushing (Node 18+, same contract the app uses):
 
 ```bash
-node scripts/nuvio-selftest.cjs            # all enabled scrapers
-node scripts/nuvio-selftest.cjs mysite     # just one
-npm run test:nuvio
+node scripts/scraper-selftest.cjs            # all enabled scrapers
+node scripts/scraper-selftest.cjs mysite     # just one
+npm run test:scls
 ```
 
 ### as an addon-server provider
@@ -401,7 +413,7 @@ providers/cno.js              ← local scraper: catalog + sealed HLS, no deps
 providers/vixsrc.js           ← local scraper: embed page -> playlist token, no deps
 providers/hollymoviehd.js     ← local scraper: cookie-gated HLS, no deps
 providers/package.json        "type":"commonjs" so Node can require it (root pkg is ESM)
-scripts/nuvio-selftest.cjs    runs providers/*.js the way the app does
+scripts/scraper-selftest.cjs    runs providers/*.js the way the app does
 scripts/selftest.js           runs the HTTP addon end-to-end
 src/                          the Stremio-protocol addon server
   index.js app-server.js config.js registry.js log.js version.js env.js
