@@ -13,7 +13,7 @@
     "test": "node --test",
     "selftest": "node scripts/selftest.js",
     "manifest": "node scripts/print-manifest.js",
-    "test:nuvio": "node scripts/nuvio-selftest.cjs",
+    "test:scls": "node scripts/scraper-selftest.cjs",
     "test:addon": "node scripts/selftest.js",
     "health:providers": "node scripts/provider-live-check.cjs"
   },
