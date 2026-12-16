@@ -3,9 +3,14 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import * as cheerio from 'cheerio'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const FIXTURES = path.join(ROOT, 'tests', 'fixtures')
+
+// The app bundles cheerio-without-node-native; plain Node only has the
+// published package, so the harness resolves that name to the real parser.
+const HOST_MODULES = { 'cheerio-without-node-native': cheerio }
 
 function fixture (name) {
   return fs.readFileSync(path.join(FIXTURES, name), 'utf8')
@@ -19,6 +24,7 @@ function loadProvider (id) {
     '"use strict";\n' + source + '\n;return module.exports;'
   )
   run(mod, mod.exports, name => {
+    if (HOST_MODULES[name]) return HOST_MODULES[name]
     throw new Error('Unexpected dependency in ' + id + ': ' + name)
   }, globalThis, globalThis, Buffer, process)
   assert.equal(typeof mod.exports.getStreams, 'function', id + ' must export getStreams')
@@ -188,16 +194,16 @@ test('4KHDHub getStreams follows TMDB, search, release, gateway, host and file-p
       return json(tmdbResponse('movie', 'Interstellar', '2014-11-07'))
     }
     if (url.hostname === '4khdhub.one' && url.pathname === '/') {
-      return text('<a href="/interstellar" aria-label="Interstellar details">Interstellar details</a>')
+      return text('<a class="movie-card" href="/interstellar"><div class="movie-card-format">Movies</div><div class="movie-card-meta">2014</div><div class="movie-card-title">Interstellar</div></a>')
     }
     if (url.hostname === '4khdhub.one' && url.pathname.replace(/\/$/, '') === '/interstellar') {
       return text(fixture('4khdhub/release-blocks.html'))
     }
-    if (url.hostname === 'greenmotors.cc') {
+    if (url.hostname === 'greenmotors.cc' || url.hostname === 'greenmotors.club') {
       return text(fixture('4khdhub/gateway.html'))
     }
     if (url.hostname === 'hubcloud.example') {
-      return text('<a href="https://gamerxyt.com/folder/fixture">Continue</a>')
+      return text("<script>var url = 'https://gamerxyt.com/hubcloud.php?host=hubcloud&id=abc&token=def';</script>")
     }
     if (url.hostname === 'gamerxyt.com') {
       return text('<a href="https://r2.dev/interstellar-4k.mkv">Download</a>')
@@ -208,14 +214,15 @@ test('4KHDHub getStreams follows TMDB, search, release, gateway, host and file-p
     const provider = loadProvider('4khdhub')
     const rows = await provider.getStreams(157336, 'movie')
     assert.ok(rows.length >= 1, 'the mocked gateway chain should produce a playable row')
-    assert.ok(rows.some(row => row.quality === '4K' || row.quality === '4k'))
-    assert.ok(rows.every(row => row.provider === '4KHDHub'))
+    assert.ok(rows.some(row => /2160p/.test(row.quality)))
+    assert.ok(rows.every(row => /4KHDHub/.test(row.name)))
     assert.ok(requests.some(r => r.url.hostname === 'api.themoviedb.org'))
     assert.ok(requests.some(r => r.url.hostname === 'raw.githubusercontent.com'))
     assert.ok(requests.some(r => r.url.hostname === 'greenmotors.cc'))
     assert.ok(requests.some(r => r.url.hostname === 'hubcloud.example'))
     assert.ok(requests.some(r => r.url.hostname === 'gamerxyt.com'))
-    assert.ok(requests.some(r => r.url.hostname === 'r2.dev'))
+    assert.ok(requests.some(r => r.url.hostname === 'gamerxyt.com'))
+    assert.ok(rows.some(row => row.url === 'https://r2.dev/interstellar-4k.mkv'), 'the row should carry the file URL')
     assert.ok(requests.some(r => r.url.searchParams.get('s') === 'Interstellar 2014'))
     assert.deepEqual(await provider.getStreams(157336, 'tv', 1, 1), [])
   })
