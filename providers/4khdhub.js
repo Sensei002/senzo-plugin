@@ -154,7 +154,8 @@ function rot13 (text) {
 }
 
 /* The gateway keeps its payload as the first argument of its own setter, so
-   the blob is everything between the quotes after 'o','. */
+   the blob is everything between the quotes after 'o','. The setter is either
+   s('o',...) or set('o',...), so the marker is matched without the prefix. */
 function payload (html) {
   var marker = "'o','";
   var at = String(html).indexOf(marker);
@@ -164,11 +165,17 @@ function payload (html) {
   return end > 0 ? rest.slice(0, end) : '';
 }
 
+/* The decoded JSON is padded to a 4-byte boundary, so it ends in one or more
+   NUL bytes and a bare JSON.parse throws. Trimming to the last brace is what
+   the browser's JSON.parse in the redirect page effectively sees. */
 function decodeDrive (html) {
   var blob = payload(html);
   if (!blob) return '';
   try {
-    var data = JSON.parse(b64(rot13(b64(b64(blob)))));
+    var text = b64(rot13(b64(b64(blob))));
+    var end = text.lastIndexOf('}');
+    if (end >= 0) text = text.slice(0, end + 1);
+    var data = JSON.parse(text);
     return data && data.o ? b64(data.o) : '';
   } catch (e) {
     return '';
@@ -206,6 +213,32 @@ function blocks (html) {
     }
     if (!title || !gateways.length) continue;
     out.push({ title: title, gateways: gateways });
+  }
+  return out;
+}
+
+/* A series page repeats the same shape once per episode: a
+   .episode-download-item holding .episode-file-title and the gateway buttons.
+   The season and episode numbers live in the filename itself (S05E01), so the
+   requested pair is matched there instead of trusting DOM nesting. */
+function episodes (html) {
+  var out = [];
+  var parts = String(html).split('class="episode-download-item"');
+  for (var i = 1; i < parts.length; i++) {
+    var seg = parts[i].split('class="episode-download-item"')[0];
+    var at = seg.indexOf('class="episode-file-title">');
+    if (at < 0) continue;
+    var end = seg.indexOf('</div>', at);
+    var title = clean(seg.slice(at + 27, end < 0 ? at + 400 : end));
+    var tag = String(title).match(/\bS(\d{1,2})E(\d{1,3})\b/i);
+    if (!tag) continue;
+    var links = hrefs(seg);
+    var gateways = [];
+    for (var j = 0; j < links.length; j++) {
+      if (links[j].indexOf('greenmotors') >= 0 || links[j].indexOf('s-b0t') >= 0) gateways.push(links[j]);
+    }
+    if (!gateways.length) continue;
+    out.push({ title: title, gateways: gateways, season: Number(tag[1]), episode: Number(tag[2]) });
   }
   return out;
 }
@@ -315,14 +348,23 @@ function absolute (href, base) {
 }
 
 /* ---- the chain ----------------------------------------------------------- */
+/* .club answers a meta redirect onto .cc, and a release page mixes both, so
+   every gateway behind a download button is tried until one yields a drive. */
+function gatewayTry (cand, root, index) {
+  var gateways = cand.gateways || [];
+  if (index >= gateways.length) return Promise.resolve('');
+  var raw = String(gateways[index]).replace('greenmotors.club', 'greenmotors.cc');
+  return get(raw, T.gw, root + '/').then(function (res) {
+    var drive = res.text ? decodeDrive(res.text) : '';
+    if (drive) return drive;
+    return gatewayTry(cand, root, index + 1);
+  });
+}
+
 /* gateway -> drive -> download page -> file host, one candidate at a time. */
 function walk (cand, root, deadline) {
   if (Date.now() > deadline) return Promise.resolve(null);
-  /* .club only answers 302 to .cc, so the payload host is called directly. */
-  var gateway = String(cand.gateways[0]).replace('greenmotors.club', 'greenmotors.cc');
-  return get(gateway, T.gw, root + '/').then(function (res) {
-    if (!res.text) return null;
-    var drive = decodeDrive(res.text);
+  return gatewayTry(cand, root, 0).then(function (drive) {
     if (!drive) {
       log(cand.title.slice(0, 40) + ': gateway gave no payload');
       return null;
@@ -342,6 +384,7 @@ function walk (cand, root, deadline) {
         for (var k = 0; k < all.length; k++) {
           var href = all[k].replace(/&amp;/g, '&');
           if (href.indexOf('workers.dev') >= 0 || href.indexOf('r2.dev') >= 0) files.push(href);
+          else if (href.indexOf('cloudflarestorage') >= 0) files.push(href);
           else if (/\.(mkv|mp4)(\?|$)/i.test(href)) files.push(href);
         }
         if (!files.length) return null;
@@ -412,11 +455,25 @@ function pickTiers (list) {
   return picks.length ? picks : list.slice(0, 1);
 }
 
-/* Movies only: a series page carries season .zip packs, which no player can
-   open as a stream, so the call returns before spending a single request. */
+/* Probe the first two files of a chain instead of only the first: the host
+   page lists a primary R2 file and a signed mirror, and quota-dead primaries
+   are common, so a single-file probe drops tiers that are actually playable. */
+function verify (chain) {
+  var files = chain.files || [];
+  if (!files.length) return Promise.resolve(null);
+  return probe(files[0], T.probe).then(function (check) {
+    if (playable(check) || files.length < 2) return { chain: chain, file: files[0], check: check };
+    return probe(files[1], T.probe).then(function (second) {
+      return playable(second) ? { chain: chain, file: files[1], check: second }
+        : { chain: chain, file: files[0], check: check };
+    });
+  });
+}
+
 function getStreams (tmdbId, type, season, episode) {
-  if (type === 'tv' || type === 'series') { log('series pages hold season .zip packs - nothing streamable'); return Promise.resolve([]); }
-  var known = cache.rows[String(tmdbId)];
+  var show = type === 'tv' || type === 'series';
+  var key = String(tmdbId) + (show ? ':' + (season || 1) + ':' + (episode || 1) : '');
+  var known = cache.rows[key];
   if (known && Date.now() - known.at < ROWS_TTL) { log('cached'); return Promise.resolve(known.rows); }
   var deadline = Date.now() + T.budget;
   var started = Date.now();
@@ -432,21 +489,24 @@ function getStreams (tmdbId, type, season, episode) {
       var page = absolute(href, root);
       return get(page, T.page).then(function (release) {
         if (!release.text) { log('release page failed'); return []; }
-        var list = blocks(release.text);
-        if (!list.length) { log('no release blocks'); return []; }
+        /* A series page repeats the release shape per episode; a film page is
+           one flat list. Both land in the same walk from here. */
+        var list = show ? episodes(release.text) : blocks(release.text);
+        if (!list.length) { log(show ? 'no episode blocks' : 'no release blocks'); return []; }
+        if (show) {
+          list = list.filter(function (ep) { return ep.season === Number(season || 1) && ep.episode === Number(episode || 1); });
+          if (!list.length) { log('no file for S' + (season || 1) + 'E' + (episode || 1)); return []; }
+        }
         for (var i = 0; i < list.length; i++) list[i].height = heightOf(list[i].title);
         list.sort(function (a, b) { return b.height - a.height; });
-        var picks = pickTiers(list);
+        var picks = show ? list.slice(0, MAX_PICKS) : pickTiers(list);
         log('tiers: ' + picks.map(function (c) { return qualityOf(c.height); }).join(', '));
         /* the probe starts as soon as its own chain lands, so a slow gateway
            costs only its own time instead of holding up every other tier */
         var jobs = picks.map(function (cand) {
           return walk(cand, root, deadline).then(function (chain) {
             if (!chain || !chain.files.length) return null;
-            var target = chain.files[0];
-            return probe(target, T.probe).then(function (check) {
-              return { chain: chain, file: target, check: check };
-            });
+            return verify(chain);
           });
         });
         return Promise.all(jobs).then(function (landed) {
@@ -472,7 +532,7 @@ function getStreams (tmdbId, type, season, episode) {
             rows.push(row(spare[0].cand, spare[0].files[0], 0, spare[0].cand.height));
           }
           var final = rows.slice(0, MAX_ROWS);
-          if (final.length) cache.rows[String(tmdbId)] = { at: Date.now(), rows: final };
+          if (final.length) cache.rows[key] = { at: Date.now(), rows: final };
           log(final.length + ' row(s) in ' + (Date.now() - started) + ' ms');
           return final;
         });
@@ -484,4 +544,4 @@ function getStreams (tmdbId, type, season, episode) {
   });
 }
 
-module.exports = { getStreams: getStreams, blocks: blocks, decodeDrive: decodeDrive, heightOf: heightOf, base: BASE };
+module.exports = { getStreams: getStreams, blocks: blocks, episodes: episodes, decodeDrive: decodeDrive, heightOf: heightOf, base: BASE };

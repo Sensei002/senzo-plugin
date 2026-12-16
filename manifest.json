@@ -31,11 +31,12 @@
     {
       "id": "4khdhub",
       "name": "4KHDHub",
-      "description": "4KHDHub page scraper for movies: TMDB title -> search card -> release page -> release blocks (regex only, no cheerio, so it runs in the self-test harness). Releases are picked by resolution tier - two or three per tier, walked in parallel - and one row is published per tier (2160p, 1080p, 720p where the site has it), so a film with several 4K REMUX files still shows a 1080p row. The greenmotors.club gateway is decoded rather than clicked - its payload is base64 -> base64 -> rot13 -> base64 -> JSON, and the result is a HubCloud drive URL - then the HubCloud download page is walked to the real file host (indx.fileshubserver.workers.dev, *.r2.cloudflarestorage.com). Every row is range-probed before it is published, because those hosts answer a bare GET with Google Drive's downloadQuotaExceeded and only serve bytes for Range requests. Rows are direct MKV files, so playback starts as soon as the player requests a range. Series are not supported: their pages carry season .zip packs with no episode files, so TV returns nothing.",
-      "version": "3.1.1",
+      "description": "4KHDHub page scraper for movies and episodes: TMDB title -> search card -> release page -> release/episode blocks (regex only, no cheerio, so it runs in the self-test harness). Films are picked by resolution tier - two or three per tier, walked in parallel - and one row is published per tier (2160p, 1080p, 720p where the site has it), so a film with several 4K REMUX files still shows a 1080p row. Series pages repeat the same block per episode, and the requested SxxExx is matched in the filename, so TV now returns that episode's files. Each download button carries several greenmotors gateways and every one is tried until one yields a payload; the payload is decoded rather than clicked (base64 -> base64 -> rot13 -> base64 -> JSON, NUL-padded, trimmed to the last brace), and the result is a HubCloud drive URL. The HubCloud and gamerxyt download pages are then walked to the real file host (*.r2.cloudflarestorage.com, *.workers.dev). Each release is range-probed on its first file and its signed mirror before it is published, because those hosts answer a bare GET with Google Drive's downloadQuotaExceeded and only serve bytes for Range requests; a tier is only dropped when both files fail.",
+      "version": "3.2.0",
       "author": "Sensei002",
       "supportedTypes": [
-        "movie"
+        "movie",
+        "tv"
       ],
       "filename": "providers/4khdhub.js",
       "enabled": true,

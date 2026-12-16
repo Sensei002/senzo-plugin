@@ -36,7 +36,7 @@ test('the optional addon registry exposes all seven providers and media capabili
   ])
   assert.deepEqual(providers.map(provider => provider.id), PROVIDER_IDS)
   assert.equal(supports('4khdhub', 'movie'), true)
-  assert.equal(supports('4khdhub', 'series'), false)
+  assert.equal(supports('4khdhub', 'series'), true)
   for (const id of ['cno', 'ctgmovies', 'desiflix', 'vixsrc', 'hollymoviehd']) {
     assert.equal(supports(id, 'movie'), true, id)
     assert.equal(supports(id, 'series'), true, id)

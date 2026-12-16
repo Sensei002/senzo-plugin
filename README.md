@@ -14,7 +14,7 @@ ladder per title, which needs a pasted cookie - see
 |---|---|---|---|---|
 | `novahd` | https://novahd.cc | ✅ | ✅ | ✅ real HLS (`/api/play/premium` + `/api/sources`: Swift/Heron/Rive, multi-audio + subs) |
 | `cno` | https://cno.to → playback on https://fli.cx | ✅ | ✅ | ✅ real HLS — one sealed master per title, full 2160/1080/720/480 ladder, no headers needed |
-| `4khdhub` | https://4khdhub.one | ✅ | ⛔ | ✅ direct MKV, one row per resolution tier (2160p REMUX → 1080p → 720p where the site has it); every row range-probed before it is returned; shows are season `.zip` packs, so TV is skipped |
+| `4khdhub` | https://4khdhub.one | ✅ | ✅ | ✅ direct MKV, one row per resolution tier (2160p REMUX → 1080p → 720p where the site has it); every row range-probed before it is returned, and each episode's `SxxExx` file is resolved the same way |
 | `ctgmovies` | https://ctgmovies.com | ✅ | ✅ | ✅ direct MP4 (x264) + MKV (x265) on the site's own drives, up to a real 2160p WEB-DL at 24 GB; no headers, no proxy; 0.4-1.5 s per film and one request per whole series |
 | `desiflix` | https://manifest.desitvhub.eu.org | ✅ | ✅ | ✅ direct MKV, 1080p FHD / 720p HD / 480p SD with Hindi + English audio; every row byte-probed because the CDN answers headers for a moved file and then stalls; ~1 s when the mirrors answer, up to 5 s when none do |
 | `vixsrc` | https://vixsrc.to | ✅ | ✅ | ✅ HLS master, 480p + 720p ladder, no headers needed; two hops and one probe, about 1.2 s per title |
@@ -67,19 +67,25 @@ site's markup - and it works again, because the gateway it was blocked on turned
 decodable rather than click-only.
 
 **4KHDHub hands back the biggest files here: direct MKV streams, 4K REMUX down to 1080p WEB.**
-Every button on a release page points at `greenmotors.club/?id=<blob>`, which answers with one
-inline script and a redirect, and the payload in that script is plain, decodable data -
-`base64 -> base64 -> rot13 -> base64 -> JSON -> base64` yields the HubCloud drive URL. No ad
-is watched, no cookie is needed, no browser is involved; the previous version of this scraper
-simply never decoded it. From there the chain is fixed and short: `hubcloud.mov/drive/<id>` ->
-`gamerxyt.com/hubcloud.php?...` -> the real file host (`indx.fileshubserver.workers.dev`,
-`*.r2.cloudflarestorage.com`, `xstream.*`). Those hosts answer a bare GET with Google Drive's
-`downloadQuotaExceeded` and only serve bytes for Range requests, so every row is probed with
-`Range: bytes=0-0` before it is published - a quota-dead release is dropped instead of being
-offered as a row that fails when pressed. A movie lookup costs about 2-4 s (five requests plus
-the probe, run in parallel per release) and the answer is cached for ten minutes, so replaying
-the same title is instant. Series are not supported: their pages carry one `.zip` per season
-and nothing episode-shaped, so `tv` returns before spending a request.
+Every button on a release page points at `greenmotors.club/?id=<blob>` (or `.cc`), which
+answers with one inline script, a cookie and a redirect, and the payload in that script is
+plain, decodable data - `base64 -> base64 -> rot13 -> base64 -> JSON -> base64` yields the
+HubCloud drive URL. The decoded JSON is NUL-padded to a 4-byte boundary, so it is trimmed at
+the last brace before parsing. No ad is watched, no cookie is needed, no browser is involved;
+the previous version of this scraper simply never decoded it. Each button carries several
+gateways and every one is tried until a payload appears, because the site has changed which of
+the pair answers over time. From there the chain is fixed and short: `hubcloud.mov/drive/<id>`
+-> `gamerxyt.com/hubcloud.php?...` -> the real file host (`*.r2.cloudflarestorage.com`,
+`*.workers.dev`). Those hosts answer a bare GET with Google Drive's `downloadQuotaExceeded` and
+only serve bytes for Range requests, so every row is probed with a one-byte range before it is
+published - and the signed mirror behind the primary is probed when the primary fails, so a
+quota-dead first file no longer takes its whole tier down. A movie lookup costs about 2-4 s and
+the answer is cached for ten minutes, so replaying the same title is instant.
+
+**Series work now.** A 4KHDHub series page repeats the release block once per episode, with the
+season and episode in the filename (`Breaking Bad S05E01 ... .mkv`), so the requested `SxxExx`
+is matched there and walked through the same gateway chain as a film. One episode lookup takes
+about 4-6 s because the season page is large, and it is cached per episode.
 
 **Resolutions: 4KHDHub publishes 2160p, 1080p and (on older titles) 720p - never 1440p.** The
 list hands back one row per tier that exists for the title, best first, so a film with three
@@ -260,8 +266,8 @@ check. Measured with `npm run test:nuvio`: 0.6-1.8s per title.
 The same seven scraper providers can also run through this HTTP addon (Stremio/Senzo URL install).
 The server adds provider orchestration, quality ranking/deduplication, timeouts, an in-memory
 cache and a signed HLS/header proxy. NovaHD remains the backwards-compatible default; the
-other six providers can be enabled in `/configure` or through `PROVIDERS`. 4KHDHub is
-movie-only. HollyMovieHD needs its two Cloudflare-cleared cookies and matching user-agent in
+other six providers can be enabled in `/configure` or through `PROVIDERS`. All seven cover
+movies and series. HollyMovieHD needs its two Cloudflare-cleared cookies and matching user-agent in
 the server environment (see `.env.example`).
 
 ```bash

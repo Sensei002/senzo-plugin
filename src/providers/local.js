@@ -15,9 +15,9 @@ const DEFINITIONS = {
   '4khdhub': {
     label: '4KHDHub',
     homepage: 'https://4khdhub.one',
-    supports: ['movie'],
-    description: 'Movie releases with direct, range-verified MP4/MKV downloads.',
-    weakness: 'Movie-only: the site publishes season ZIP archives rather than episode files.'
+    supports: ['movie', 'series'],
+    description: 'Movie and episode releases with direct, range-verified MP4/MKV downloads.',
+    weakness: 'Episode lookups walk a large season page, so they are slower than the film path.'
   },
   ctgmovies: {
     label: 'CTGMovies',
