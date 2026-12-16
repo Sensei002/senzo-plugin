@@ -33,6 +33,6 @@ jobs:
       - name: Validate optional live-health runner syntax
         run: node --check scripts/provider-live-check.cjs
       - name: Validate provider scripts without network access
-        run: npm run test:nuvio -- --load
+        run: npm run test:scls -- --load
       - name: Validate provider manifest
         run: npm run manifest
